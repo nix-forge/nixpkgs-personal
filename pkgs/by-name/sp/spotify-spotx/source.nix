@@ -1,16 +1,16 @@
 {
-  version = "1.3.10.2586";
+  version = "1.3.11.2657";
   spotify = {
-    build = "1.3.10.2586.g81a118a22460";
-    buildId = "403";
+    build = "1.3.11.2657.gab535a3f4acc";
+    buildId = "563";
     arch = "osx-arm64";
-    url = "https://upgrade.scdn.co/upgrade/client/osx-arm64/spotify-autoupdate-1.3.10.2586.g81a118a22460-403.tbz?fauth=eyJraWQiOiJTUE9UWlNIVEtDOTM4QVRBTzc5UDRIQzg1QzVJVUsySk9TUTUiLCJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzY2RuLXVybC1zaWduZXIiLCJleHAiOjE3OTc2OTA0ODMsIm5iZiI6MTc5NTA5ODQ4MywicGF0aCI6Ii91cGdyYWRlL2NsaWVudC9vc3gtYXJtNjQvc3BvdGlmeS1hdXRvdXBkYXRlLTEuMy4xMC4yNTg2Lmc4MWExMThhMjI0NjAtNDAzLnRieiJ9.kyWRqTUiFxKexLYhGybCGIRwyLKS_3kZ-pX-ZeLFCE3H1mXS2OudfLs-lFXfOACrpeuxAPYUKGickQn_05BLLOKlIHwi1tiZ9Ry0ECVXSjoJqDmr6D-p-XrEEKPfcA5Q8X4j2MNZ_mg3UByvdiaQWvaZqlmMHhSFvPqdWNCuENPhFI7Myg3ppatx5dtbMAwT2Qr6dL7k14wCUk3Gz6Dnn9QcyWSwdE6Ua3CtUoSvYp8ll885qYnrAk3CJ1L3yU5L7fv6UuQKUy-DMhRJLRmw0QVAt45jZswCGq5prMUks1gt-2mQzSzUaobvEpOWV4Bm9TtVZhowv6LzE9F5JUGTPQ";
-    hash = "sha256-DAR/l6J3cEKailTnZtQ/mOiRPg5/NequdXeDfaynYXI=";
+    url = "https://upgrade.scdn.co/upgrade/client/osx-arm64/spotify-autoupdate-1.3.11.2657.gab535a3f4acc-563.tbz?fauth=eyJraWQiOiJTUE9UWlNIVEtDOTM4QVRBTzc5UDRIQzg1QzVJVUsySk9TUTUiLCJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzY2RuLXVybC1zaWduZXIiLCJleHAiOjE3OTg0ODI0ODMsIm5iZiI6MTc5NTg5MDQ4MywicGF0aCI6Ii91cGdyYWRlL2NsaWVudC9vc3gtYXJtNjQvc3BvdGlmeS1hdXRvdXBkYXRlLTEuMy4xMS4yNjU3LmdhYjUzNWEzZjRhY2MtNTYzLnRieiJ9.NDGkvSZAxDuFJTvRB0FsaTJfhVCgKrfJtRcTwAV47fyWpLyuGiywIz8OZWLHdJ21fOz5lW9uXNjkXJ9IbybA1NxbnEtY0f6U2gjukFkTibVyr8epGUEX72oXMx1q81v4DoGb6OW_Gr0z_evsf7IHE6cORvbA9pa21f4RyyH_s6erltcB6kuvxM5x0055aEwypLyLSjwCvNcjJ31n9kLdSWN8VpIrhFuetIwi2oAOhaHz9A24QAnZfPQv1Z75OJUADaatV3N4WXrHbHxXaBGYOKevCroyyfiH4UBxxyhmsuXFSazSe6f7zdGcpynpGnhUghp7Y7JX1Whcy4DWm-7HRw";
+    hash = "sha256-uLVal/pb45kD4FBHPXp9fUYDljQXzFVJrtINlkkz2nU=";
   };
   spotx = {
     owner = "SpotX-Official";
     repo = "SpotX-Bash";
-    rev = "6416a8b7d8b7601933836c59360a2a5e1e1db12c";
-    hash = "sha256-UxR7KDuBeXbsfpxLdrCGHHtObE8Pn9zidtjsj+agdpk=";
+    rev = "c15f79f705c463b8c7656731b42379019ebaffe8";
+    hash = "sha256-6KptdBP+Km68F6+Mg+/vInOsHq1bvd/zqlflWgSU72w=";
   };
 }
