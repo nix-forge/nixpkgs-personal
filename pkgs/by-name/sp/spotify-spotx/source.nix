@@ -10,7 +10,7 @@
   spotx = {
     owner = "SpotX-Official";
     repo = "SpotX-Bash";
-    rev = "c15f79f705c463b8c7656731b42379019ebaffe8";
-    hash = "sha256-6KptdBP+Km68F6+Mg+/vInOsHq1bvd/zqlflWgSU72w=";
+    rev = "a001483851a97773fe0b766e1ba6ef74945a2e16";
+    hash = "sha256-DCVCYS0V46gTAjGgL6y8ikXbDDD1rzcQapTmxJFZqrM=";
   };
 }
