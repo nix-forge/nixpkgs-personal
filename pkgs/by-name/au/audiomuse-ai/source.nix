@@ -1,9 +1,9 @@
 {
   app = {
-    version = "3.7.7";
-    tag = "v3.7.7";
-    rev = "f189ce6576fa0b16bcb96f22c1359036d911587e";
-    hash = "sha256-jw22utTqfvVYbEfYv4y6B8eNyZ6KGaV0YtipwpG+y4w=";
+    version = "3.8.0";
+    tag = "v3.8.0";
+    rev = "8c359f171a3664f7ec15c0c1157412c22f3d1394";
+    hash = "sha256-ZKO55TPNDCrKOiEUj4z7hSNIU0T5F5X3w6yHCMVOgyo=";
   };
 
   compatibility = {
