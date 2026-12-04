@@ -7892,56 +7892,56 @@
       "name": "apple-sf-compact",
       "kind": "dmg",
       "url": "https://devimages-cdn.apple.com/design/resources/download/SF-Compact.dmg",
-      "hash": "sha256-byQRcYdqhBdNS5m69Gm6+z+OJFTOoSPYULM/H7D3D18=",
+      "hash": "sha256-vdUBRbrITmSDsmYSctPF5bSn6Yf8F9LK6kDxsVIXr3A=",
       "files": [
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Black.otf",
-          "sha256": "a5e94fe2cdfb9c9e61fc920534280756de2d2362876aa39eabc22fbc949da91e",
+          "sha256": "30aa61cf0eba84195c9d48e9c5ff5eb69959aa3789c2fd719622b27647c35949",
           "faces": ["SFCompactDisplay-Black"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Bold.otf",
-          "sha256": "0a9347ce01c4418028c3590c63dc1756f9453320a64f3db20fe6e25f1d427a52",
+          "sha256": "29ff5ff9a7de50486456cd1ca21acaaaf80e2c7a52e65f1c9ba8bc0040b8f0d2",
           "faces": ["SFCompactDisplay-Bold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Heavy.otf",
-          "sha256": "4bb3aea7fcb5f4520df15459e74f2a09ba1b43e5b19ef44b7de57e4c52cef3ea",
+          "sha256": "250d989269f79babc13acf9377345067ce37e59b79db55e513a35215e68ccba4",
           "faces": ["SFCompactDisplay-Heavy"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Light.otf",
-          "sha256": "a09fb50daf4ae74da4975f88137414b12e09924f38a595a3e03d72a8671ca5cc",
+          "sha256": "915256afc7446f8096616837db8af3e1368e0c6ddc00be016b9537cdd514d5db",
           "faces": ["SFCompactDisplay-Light"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Medium.otf",
-          "sha256": "2c87228b09c8fec7e3449d3dcaf85d3c0fc8e1a3ba46941652c8167062599538",
+          "sha256": "a67cd1ee1405456f118fe7e8c3de111db446dd8e83c51b60a2a54ecb2334efda",
           "faces": ["SFCompactDisplay-Medium"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Regular.otf",
-          "sha256": "b38b0775e776c622404ff1c732ce14ea5264c1c8f21ee9948c0fc99e62ceb437",
+          "sha256": "c6204f334aa3a4c8e0118007343e60c343bc6f6746210e2feca6fddfb557a71c",
           "faces": ["SFCompactDisplay-Regular"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Semibold.otf",
-          "sha256": "6a65e612f22674ebd3422c71d6fb20b5a54594b9cb17530d26420388fccb9c57",
+          "sha256": "7d1acdcec47af548de52a54edc8d8c3e20ac5b586da84cca84a8417268f9ef05",
           "faces": ["SFCompactDisplay-Semibold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Thin.otf",
-          "sha256": "4abd797020127a2e9ce0a3434d4c42dd0638047a6f2c54bc6f94cf845106544b",
+          "sha256": "37e7a48d8d526d0c035068cf5e3f72320b02bc946ccc5678d7b950856e1f0662",
           "faces": ["SFCompactDisplay-Thin"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Ultralight.otf",
-          "sha256": "d259f5019549a07aa39d92131987a390c387d3cf4f0fbdd0257f33aec0254ff7",
+          "sha256": "8613ae0468ca5c0f8b75a84ccc9c049768750c24eb8f35dc9b41c581c1c7c31d",
           "faces": ["SFCompactDisplay-Ultralight"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Italic.ttf",
-          "sha256": "7794bda11636f9cc6550475df2d2a8fc557f5c6f0ed9ddf8f144316189d63499",
+          "sha256": "3c4658a11a55d2ae71eab10d4d3ae83b1ab90eb2d0110334f3c4b8944abcf4f1",
           "faces": [
             "SFCompact-BlackItalic",
             "SFCompact-BoldItalic",
@@ -7956,142 +7956,142 @@
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Black.otf",
-          "sha256": "f0e6bc92aeb0ac169fbe7c773771337b0833059dda98a09d62ef9dd4ef21c0a0",
+          "sha256": "d38825bd17cdc9fcc7b563096878c4ec425573ae9796b2bebd4fdbbd2cf5be52",
           "faces": ["SFCompactRounded-Black"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Bold.otf",
-          "sha256": "91e02c39a66d36ca9defdad29b5f8006d2215291b7aa85fdfecdffed14bff04b",
+          "sha256": "32237322d7fb7925f6be9183c0b9c3a27df83ebbd2d2cf8b441a36a4ebd5a87d",
           "faces": ["SFCompactRounded-Bold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Heavy.otf",
-          "sha256": "35c1f285350b2667fea5c52f3812e612519339b98d8d90f1fc326564c4a83310",
+          "sha256": "3c6310618427e237f04346b3662e0dd781cc7f281eacb3f93eeed4accc85d035",
           "faces": ["SFCompactRounded-Heavy"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Light.otf",
-          "sha256": "a7b7d78cfc73ce3e91aeb5447084f08b2bd95529dcf92d634943cf4f0880b56d",
+          "sha256": "3edc096e76d962c0b85c903bf49d631597cf7977c3efad0017a7e052ddf2ad22",
           "faces": ["SFCompactRounded-Light"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Medium.otf",
-          "sha256": "cece079377c63eb6fd6c6d1e0d0ab15e971451d0b6b9b834778d0f528502f6f2",
+          "sha256": "e9c70fde831f845cf25fad56fc734c8cc83732c08ac78e6bde345f9d140593c7",
           "faces": ["SFCompactRounded-Medium"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Regular.otf",
-          "sha256": "fb35846fbe3b69b6f35c49cefba461044a1c6114330cd81522a23978e1e0ca28",
+          "sha256": "c2c7a7f4819bf1c12b87d9933d0e611bdd2fdada91838306a9e59640d677293b",
           "faces": ["SFCompactRounded-Regular"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Semibold.otf",
-          "sha256": "81e2fac167fb7fadf0ebc9094d250cd404b9db0963fc2442e799aab3c1f94101",
+          "sha256": "0952b268449f520a796516f7faf266ed723a1b793a5678431f02703f08db35df",
           "faces": ["SFCompactRounded-Semibold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Thin.otf",
-          "sha256": "b2bd07daf116cdbad340068eca20f55b94f36477d907fedcf0a9affb265e2966",
+          "sha256": "8199f12d79e3bd7015ab0450ff4aba67db25325090ff74f6b6134d92d08ad87a",
           "faces": ["SFCompactRounded-Thin"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Rounded-Ultralight.otf",
-          "sha256": "dd46df20ed903778fe500eecb3770a5d19d1e8caf16695b04dc1456580a020fe",
+          "sha256": "4c1b028f41384c83211fc6b999ea8d1d951c47070885895e11813f705cc537ac",
           "faces": ["SFCompactRounded-Ultralight"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Black.otf",
-          "sha256": "411a5b21ebd7ba992df0057edd1bc474314cf6361796318150a93fa879e1edf8",
+          "sha256": "ab54c4f3e25dbde901c10dcca11812aa4e2ea02a92a088aae8a575571e5a9fd9",
           "faces": ["SFCompactText-Black"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-BlackItalic.otf",
-          "sha256": "03fd9db5f1ef52f27611143b42f38472e942b7500924720cd03a8cec41276f42",
+          "sha256": "6dbca19d341787375492dddf91dccde5777730e7229252ac8f7c51b6199d8a69",
           "faces": ["SFCompactText-BlackItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Bold.otf",
-          "sha256": "ffaab3b0c67fb9d213c45a77880bae2a5ab9abe2e186ec0091b59219aaf5de2b",
+          "sha256": "f7c51c3385786e1e12050430e9a54a44b0998eded57f18d547f2960528690f1c",
           "faces": ["SFCompactText-Bold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-BoldItalic.otf",
-          "sha256": "bb89616ea0d0cc35184015a21e11df258642247412856b40252b4a2f8d76dabf",
+          "sha256": "bb5a3b37fc8f6acbb92e069321313149eda49fa86873e91e7c36119ef762701b",
           "faces": ["SFCompactText-BoldItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Heavy.otf",
-          "sha256": "c58453ab612ef9fae8deae4aabf392349de54fc00ba87db90a560eb00fde4834",
+          "sha256": "f70265564104aa4756aa829c7bc6e8d2d15f9f91a15c1c107f51158fd9ce299c",
           "faces": ["SFCompactText-Heavy"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-HeavyItalic.otf",
-          "sha256": "3d1349ac2cc91ba70ca33f6b3ce1a052aa84ea588deaeb1b4c30a03bca49a1f4",
+          "sha256": "31a2e33d19d3c06879fe578a2aba15addf984c3a6cb9fbe34a26bd4c9761b1a4",
           "faces": ["SFCompactText-HeavyItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Light.otf",
-          "sha256": "ae45d8c537724175f8cb47b16b614eeba57aec59d9459abf00e281500326846f",
+          "sha256": "f734e7cdb16d6c4b37b97e1e7f988f5a1130ea6d4cf87e5e6bdf3ac53d8b881e",
           "faces": ["SFCompactText-Light"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-LightItalic.otf",
-          "sha256": "d4a71bd9d9b032f1dacba76e9537a7f7f9804043695aeea9b09b9abea0fda6d0",
+          "sha256": "9036433a0ffda9e32649a2e81f56c842040d2fa998d6207ff4d858ebe01b12af",
           "faces": ["SFCompactText-LightItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Medium.otf",
-          "sha256": "dff09bb761b1b1f3e9a24ddc0ea5859f9e7807c9bce11726e7b427af18d239b4",
+          "sha256": "ab4fe9d938dee44af0d6582989f3dd7a28468989a773a14f9b6ada61c3a61a8a",
           "faces": ["SFCompactText-Medium"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-MediumItalic.otf",
-          "sha256": "1331bc74a6902246041f4824284a7930c2a4c4f502aed3ec03dd856e31c7a7af",
+          "sha256": "aec8b2cdeb330a63b77e572610264eee631a831b54c955494404e4f83922eb07",
           "faces": ["SFCompactText-MediumItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Regular.otf",
-          "sha256": "8839400f15e8b48974402caf2ab60ae2383a81adceb104045a8222085abff377",
+          "sha256": "3dca1bfd339811c5c36df4d49db90b177cda6b9fa34df16ebc8a425166490ca7",
           "faces": ["SFCompactText-Regular"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-RegularItalic.otf",
-          "sha256": "57b322b5e9fef16b6610ee13b1eb10e4ddbdab0873c22c18faea25a1b723f58a",
+          "sha256": "6e4e5316d2b291f33ef1de9674085db027ae3e6484102fc00a950c9a3faed1d1",
           "faces": ["SFCompactText-Italic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Semibold.otf",
-          "sha256": "c3ad493d71d1cee6ae33697529534d430a9bdb6878c9facd890007e4131a6113",
+          "sha256": "8ebf07bd1ef5c2e2202c70706d33ac7b027a5021c95b1b0721bee688ed644a78",
           "faces": ["SFCompactText-Semibold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-SemiboldItalic.otf",
-          "sha256": "e1ae75e875823bbb2eff369f00e4d19f6173792f640b7e382d3560c4ae06ebcd",
+          "sha256": "786c11ca4cb2f99266e8e8437b48204cd5993d9d6c371730409b9c8c9914ab01",
           "faces": ["SFCompactText-SemiboldItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Thin.otf",
-          "sha256": "d84cd42cfcd1bf9852433916c73325540b0bd234a3cbb222fb49eadd8fbd3218",
+          "sha256": "711649c08adc57de66f84bcb4ebd6f11076492bd58668bd0d3e7a0f9715278e9",
           "faces": ["SFCompactText-Thin"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-ThinItalic.otf",
-          "sha256": "8458fc96e8eeafffd58177d0437917ce57f072b0bc9f0d356505ee4569d52b08",
+          "sha256": "9a76a8ee3855acd8e2420f62a9013c531f1be7720879489ea426e838a07a652d",
           "faces": ["SFCompactText-ThinItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-Ultralight.otf",
-          "sha256": "381dd48c9ff5b810293e46101b41baef800d1ce42b4fd5365c7de7a23fc02340",
+          "sha256": "003a72003e7492203a83db6b883776ee37bff14a77b719b78ac70c7dcb9cc025",
           "faces": ["SFCompactText-Ultralight"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Text-UltralightItalic.otf",
-          "sha256": "2d675002d048efc41bebde5073852cf92d2e9f8dacf4e0390425f2bf38811a3a",
+          "sha256": "d4767746b51fb168b5b0d1e0ef47d10e86070842a09420224143c656df55d119",
           "faces": ["SFCompactText-UltralightItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Compact.ttf",
-          "sha256": "b9197aad7498316c3a97486b23bed5bbbeddd1d8094adefca192da2f25c25c95",
+          "sha256": "57be8b7f7f76aa6b42790cc9f80c32b3dde8004139bd3e51d624d35be772b50a",
           "faces": [
             "SFCompact-Black",
             "SFCompact-Bold",
@@ -8105,7 +8105,7 @@
           ]
         }
       ],
-      "version": "27.0.1793298415"
+      "version": "27.3.1795223484"
     },
     {
       "name": "apple-sf-georgian",
@@ -8258,101 +8258,101 @@
       "name": "apple-sf-pro",
       "kind": "dmg",
       "url": "https://devimages-cdn.apple.com/design/resources/download/SF-Pro.dmg",
-      "hash": "sha256-sn/mYi8fqWpwfHPcpmZtQ5w1sxLVsdR+DimA5hjrSyg=",
+      "hash": "sha256-CtitFyghLPSBIGyYseX4r+bo2XPhTRw30SXW5Uma1u0=",
       "files": [
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Black.otf",
-          "sha256": "8744c713cc4ad7bb7febd22a066f5d572beb7dfa4d33d0ec35c6eb5891cf8c68",
+          "sha256": "024d744be8c65fa0037918a4d08e7db68ebbf397314dc501334715986816f6ad",
           "faces": ["SFProDisplay-Black"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-BlackItalic.otf",
-          "sha256": "a0ff5368fbf917b81a3fdf1efa3cdff2b7188bc98eee77a01662bbde408fcedd",
+          "sha256": "22d5f1344707ba65a218321dbd603126cb63b9f39f900908a30e2f24201cf934",
           "faces": ["SFProDisplay-BlackItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Bold.otf",
-          "sha256": "b94da1287f9d25aa21512869d88a1e95c3fa675246e0d9e932c3b5edb016dbd3",
+          "sha256": "7347fd1ee081b1d8a3906f8f36210e711645d0daa934f90ab7790458831fbbb4",
           "faces": ["SFProDisplay-Bold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-BoldItalic.otf",
-          "sha256": "f30f209f2cd851e0365182c2d7796e4ba038ac2b50d842e313684d08cfc1e2fb",
+          "sha256": "718097a43d775cf88fa54e532dee7fc5c89b4c64fedaa847f4705a47eefcac44",
           "faces": ["SFProDisplay-BoldItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Heavy.otf",
-          "sha256": "0f075bb448015725786faca166af85178cb72c1fa436e573907bb13c954a2572",
+          "sha256": "3331f7a954f8ff181120445cd137d300bdcbd4e65ee964a35db32673b25fbc8c",
           "faces": ["SFProDisplay-Heavy"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-HeavyItalic.otf",
-          "sha256": "124ea7145cbd7bb1c63c49bd17f2c2d8e90c2bd52c22516e7aae992f1f74e798",
+          "sha256": "ec88b389ae3e7d2ae298a96d7422a6d9d7b4166f48f2e4d9f8cfd85f3f16ba15",
           "faces": ["SFProDisplay-HeavyItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Light.otf",
-          "sha256": "d35b2abe345be5ea7742c475b3228908ef455d023de30fb65251f09c02a6c829",
+          "sha256": "2f5d1227a776875b73ca178686bf6ce13a0e7a2a8dcd825d44e723dc1b018d66",
           "faces": ["SFProDisplay-Light"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-LightItalic.otf",
-          "sha256": "cd2da797a55366e9b88b23187462a80df9c137907f042acd42ad38677fe3bb48",
+          "sha256": "9bae924122c04b3d749b72927cec5d3ff38fab3dc5edf2426b8481769607822c",
           "faces": ["SFProDisplay-LightItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Medium.otf",
-          "sha256": "696b04858ff7ae90d6a4afff811e971ddfebd9532d179765c6395a0619c15d5f",
+          "sha256": "6b2d0703bcdbcb74fc1efb67fa2e2fc52a627e426d66d5eef165da87e488cb49",
           "faces": ["SFProDisplay-Medium"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-MediumItalic.otf",
-          "sha256": "63a2aefc481de13bcfad154b13e7b7fe147098a53ebb0919af001005761640df",
+          "sha256": "928f70c000820580338d99a866e4fcbe8830c674ba9678e4a908e3a54d19e1a0",
           "faces": ["SFProDisplay-MediumItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Regular.otf",
-          "sha256": "66cc5e32e47153bd0ea8f8b4674599b25092249fe624e9ec7833c7841d354778",
+          "sha256": "551b2c571e5cace27a10dc41586102e7bd1afe2486ff060feb4d3a73f0cadfe1",
           "faces": ["SFProDisplay-Regular"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-RegularItalic.otf",
-          "sha256": "29689407c22f21a6dc6ff580e5015e14750b89efe22c838a1a19ca51a96f4aac",
+          "sha256": "c741c3034c00ae8a8866e7db85a455c9b63d6e123fdf11233de109c575bd374b",
           "faces": ["SFProDisplay-RegularItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Semibold.otf",
-          "sha256": "26af079d078c432d626d92df1e88b3867ae8554a156f41024d13f38764aadfd2",
+          "sha256": "10697443e9c279807c81d58d38405b3a354761d5db0f9fc943b30db54e809860",
           "faces": ["SFProDisplay-Semibold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-SemiboldItalic.otf",
-          "sha256": "10e71cfd1922986cb823be6519abeb83595d8fe977824722d5e874f14025bb80",
+          "sha256": "eb1cbcc4e579298784b5097f5dbf5410b45469e423b67e300e6b233cfb991af7",
           "faces": ["SFProDisplay-SemiboldItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Thin.otf",
-          "sha256": "3a5140a188b1cc810941a7c3d87f04dd7f51feda1cd35f9d286d9536190ac506",
+          "sha256": "f5cf764b347c099c2de8d73548912e0d1230edad7f231301f4b0e6d1b0c6334f",
           "faces": ["SFProDisplay-Thin"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-ThinItalic.otf",
-          "sha256": "864cd33762c1e9389babb8b100f16b539f9b48d524fb46a353a90796f8b090b9",
+          "sha256": "1b5e5a606b2c98c908ca92048bfaaf65c58221b3db592fb9bbb64e85676cf249",
           "faces": ["SFProDisplay-ThinItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Ultralight.otf",
-          "sha256": "371fe7548fea7335789fcc5cb524aa2d6ec9bd905ab101ca9b6655770b915e05",
+          "sha256": "9a22a9e6b36af8ed38724da289fa6cce8a94e3aeb97a8d9db1a7f1c35ea4d2c6",
           "faces": ["SFProDisplay-Ultralight"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-UltralightItalic.otf",
-          "sha256": "00600dc9f2c7ba74c72ca687ee9f90d1d784810eccdd4d8ecd95f8d3497c5c86",
+          "sha256": "c11bca402994ca04082c99f2649fcb7c3b3ab29ea183d63bac201097557ce5f9",
           "faces": ["SFProDisplay-UltralightItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Italic.ttf",
-          "sha256": "27adac78faadb957c81b401439d4eb5ddb48e48a2ecc5f5db1a7fce14e5e9a50",
+          "sha256": "628bec1ba1830e1ba14a502bb9da844347efe023d1edafd77da118a6b30f4133",
           "faces": [
             "SFPro-BlackItalic",
             "SFPro-BoldItalic",
@@ -8367,142 +8367,142 @@
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Black.otf",
-          "sha256": "820ebf2d0be8467abe616cce2d1793d1cc8cba68b64439fbf0db7565bd49d820",
+          "sha256": "90d25e7a1705fc857e5a74bfeeea3d2ddead2ed051cc4948016b40b229c0984d",
           "faces": ["SFProRounded-Black"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Bold.otf",
-          "sha256": "5d65bc1a4f95c4449c6900bb4d6e110fcd8bd3ec80e4df1ecb22080da7731546",
+          "sha256": "faf49c5088ce405f1573bea3e5315cd51acca05daccd48c7286e555e63daffd4",
           "faces": ["SFProRounded-Bold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Heavy.otf",
-          "sha256": "33c67cffeda2801a77dc0674a8146e052a1f4dec3e10834d7a3138352879d04e",
+          "sha256": "2418dc8e4b7035b4b0708d7d78ea8c544a0ce87347e97a4d3848f8b284f2b35e",
           "faces": ["SFProRounded-Heavy"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Light.otf",
-          "sha256": "2706969315b68ddba0eec8d17e629d405bfc94c1063c7c509ea35003ab8389e6",
+          "sha256": "fde6350e4ad04525a0dbc1dc867e4caf21f52843629bdfc5db4d3ae96f02b331",
           "faces": ["SFProRounded-Light"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Medium.otf",
-          "sha256": "dc313929ab4ce757ac4c17c17890ae430fe83961c0fab1f4f264a13e0ba19f1b",
+          "sha256": "1a391305a3cf496f07ed8c2456c479d30b4f6e79c6175a2531952336e455e80d",
           "faces": ["SFProRounded-Medium"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Regular.otf",
-          "sha256": "8aca5b9a2c9076142193d43ac12229f478f98864f5998e1e32e34b0874c9af3e",
+          "sha256": "df911c4a83841ff4aa6226ffb60896e72e3a23dba46c0e986093653642b74313",
           "faces": ["SFProRounded-Regular"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Semibold.otf",
-          "sha256": "0cace96990fa0468b8a6fd015cf111bb35bffb8de667cb3efb3f23691f365405",
+          "sha256": "f83374939125c1a0c1f751b47b6b23bc584a3f87792b196be745551aa760c527",
           "faces": ["SFProRounded-Semibold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Thin.otf",
-          "sha256": "5588f61683eb2d4fe6a7eda0185ef4dae3419d1980a4d96981e849a4c53f8b9e",
+          "sha256": "bb7d55b73141ed3c8d8c145cc24feaace702b64ea6ac482b1a6bc1ce7e581148",
           "faces": ["SFProRounded-Thin"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Rounded-Ultralight.otf",
-          "sha256": "e87c7f7f458b7f4f6f5704c94c2629e109adea48ff74dd9dd9af2a45840c8011",
+          "sha256": "1bdbb1e4b6cd7ba271c2266f401427d69e3e6c42ccac95ab672b51e655217161",
           "faces": ["SFProRounded-Ultralight"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Black.otf",
-          "sha256": "5c1e82acbddfa8d80448a0297d8dabc4f36a5c6c00d7ad0c8ec5a53fca058438",
+          "sha256": "511cb20acd825eea4d5edc0c4e7475655f8eca930f8e5ba87155bd5953838d83",
           "faces": ["SFProText-Black"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-BlackItalic.otf",
-          "sha256": "b7902493b86145cf0e64f4988845c7d2194aa27cfb3fbe250400f4b54ca97839",
+          "sha256": "123231917d88aaf630716456da389e9858854e66b88b82298acf06c01098e6b8",
           "faces": ["SFProText-BlackItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Bold.otf",
-          "sha256": "f53aa589a53052b04cdbf718025e8946e015ff8484670b308142711d1c7b0155",
+          "sha256": "8ce4f090306c650d405cd784f2aeb6e3a3eedd83c4ee003d5b23f1d90af0ce04",
           "faces": ["SFProText-Bold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-BoldItalic.otf",
-          "sha256": "da4154a1f22e0251bf0ec0fc2ad2dc2f1c3335f705d379f79d031597731df771",
+          "sha256": "36a3f5170cb48998a4da0faa8dda99b7eabc8a015c091c4d06940961c9870061",
           "faces": ["SFProText-BoldItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Heavy.otf",
-          "sha256": "58c106f6b3f9d6eeb9e8800ec7cb549f876f04e6f4e51e4cad7c4c12abb543c4",
+          "sha256": "ed8d9b7a69554c4e17e2dfb065da5fc69e9e4f25cef2511ba1dec9061d7259ef",
           "faces": ["SFProText-Heavy"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-HeavyItalic.otf",
-          "sha256": "25be0b45da9a5303b80e6e4039a4f1e582eda8d676d538b52c5bb4011763df54",
+          "sha256": "71a13417225a5921e1bb685e85943830e6af7d9bab54418b5a047fbc8c65d878",
           "faces": ["SFProText-HeavyItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Light.otf",
-          "sha256": "b8cc4d49807017851514481b5f828c81e5fc0f55d22125a4393a7be8c13e8e74",
+          "sha256": "f5622f685af5e3aed7c3675f3610bb894d674fa43153915bee6bc388985c53d7",
           "faces": ["SFProText-Light"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-LightItalic.otf",
-          "sha256": "2e57d0f8d72b06350a64c06759f10f455eeff2d484c8fdb411aa0fbaf6a84f29",
+          "sha256": "9a5bc8450f24f0fa502fc7d629100debbb87ee611739605790b674cde5702651",
           "faces": ["SFProText-LightItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Medium.otf",
-          "sha256": "8c91b2d96d25b1ca26d669424c6d2d6d33cf8807c3b3bb4fa4c4fd95d5b957f5",
+          "sha256": "8a530c2d091467fc1bab00dede75b70824542baa803ca7c3012b95c7b6b51f2f",
           "faces": ["SFProText-Medium"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-MediumItalic.otf",
-          "sha256": "e7c52f19995537c5419e4e1d97b1b27798e2a58028cf15df652a6d4e059a4efc",
+          "sha256": "88b8d88b9245da691724c3a10c7eb69163fde91eb55a7fe1675e4ea53c63732a",
           "faces": ["SFProText-MediumItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Regular.otf",
-          "sha256": "11387f6e181a3064d4dfb9fdec7c74c3bac19621c2e0bf144cd144d1ca3d3b90",
+          "sha256": "45b0401f6dbf803c5c0383a276a0d3ace242623f20e83c05f6874c4fd8c7f8ca",
           "faces": ["SFProText-Regular"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-RegularItalic.otf",
-          "sha256": "89c63b36dc9f8c3ffdcf62878e9f441b2e1c39ca35fb710f523aea2f31add081",
+          "sha256": "28660ba378ef721e141aea8d4408f27c87ba00aa1d228c043f064b3ea1e12107",
           "faces": ["SFProText-RegularItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Semibold.otf",
-          "sha256": "1a8933daec4d76d67a0f328924e4d924030217597f98556b18d78ea41260ed02",
+          "sha256": "9ff0fd445196d7c2000456ea35b3e4d3dbf63e787f4808571d575343d135fb7b",
           "faces": ["SFProText-Semibold"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-SemiboldItalic.otf",
-          "sha256": "ed1c2bd68b3f50cd7f794a2f7e5a32013ea6804280cb59de2f4b632fc00c1a6d",
+          "sha256": "d02b883f1c960253c28669f0323050cdfb4de8e30f0c5b29775d0c86fbc00b18",
           "faces": ["SFProText-SemiboldItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Thin.otf",
-          "sha256": "c77ffd8b8b28e4a30dba8c76ae852b2302765fd882e32eef17e5278bb196e844",
+          "sha256": "dd780ee395f3148c2773c659a21c689cde5a9950d517697c29dee71c44f8b4e4",
           "faces": ["SFProText-Thin"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-ThinItalic.otf",
-          "sha256": "49426c1791eeb523202540d9fe1b9bd4173ffcec382b2a8eab78b7f3f0a7d745",
+          "sha256": "94f7c9571b1bd7ee50f74e09cce6129f3932c53c105b18dd98b577041faa580a",
           "faces": ["SFProText-ThinItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-Ultralight.otf",
-          "sha256": "f4bf7492454cf3839196b6b25ea2b1c0ebf464d8f948a30d8f9c1d88e33f5916",
+          "sha256": "5a6a8f9d6c8a73e958ad47170667f15236e5c82b0fa8a5acf7eae878b670c322",
           "faces": ["SFProText-Ultralight"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Text-UltralightItalic.otf",
-          "sha256": "4fb6cd9d3fc65ca02d006b53ccc79ecb0905a569f0fc17f17f16daafd62db4fc",
+          "sha256": "5d54695cf6e4a7b4ec39d843ff6ca709403d4d2016b6daba520b7b2a6176a90d",
           "faces": ["SFProText-UltralightItalic"]
         },
         {
           "path": "payload-0/Library/Fonts/SF-Pro.ttf",
-          "sha256": "b5a18ca8d2f36303f2632a259313bcee33631c9a2eeb2a51a67ee81a862c1359",
+          "sha256": "ec3d1996639880bd66000bd6fca66fd0e31eb5120fec54ca1970b21cd5a35031",
           "faces": [
             "SFPro-Black",
             "SFPro-Bold",
@@ -8543,8 +8543,8 @@
           ]
         }
       ],
-      "version": "27.0.1793298419"
+      "version": "27.3.1795223492"
     }
   ],
-  "version": "2026-11-09"
+  "version": "2026-12-04"
 }
