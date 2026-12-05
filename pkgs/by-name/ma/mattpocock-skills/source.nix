@@ -1,9 +1,9 @@
 {
-  version = "unstable-2026-12-03";
+  version = "unstable-2026-12-05";
   src = {
     owner = "mattpocock";
     repo = "skills";
-    rev = "58af1d77d729302e277e034758973e42561a63f8";
-    hash = "sha256-60VEq7tar9Cp98YSg6VqwP/a2c+GYA0IOlYrORXYzsk=";
+    rev = "f72828b1963140a33111a18bb3c4c64ebac305bc";
+    hash = "sha256-tYJ765Nncko2rgfh5UR1+mOMZTC1VCZCXsMXNBxJTk4=";
   };
 }
