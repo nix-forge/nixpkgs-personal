@@ -3,7 +3,7 @@
   src = {
     owner = "cursor";
     repo = "plugins";
-    rev = "a19705b938adff9da71d626b13e8c7901370f8ef";
-    hash = "sha256-vZ8sVGa+HczjaJXboAmR9tuO5XlJxCytwboMfFZUfug=";
+    rev = "ab87fbc2134ca71833bfb23e44ac4cb398960053";
+    hash = "sha256-tYYR3ui64hmYiXH7XYnkg/TkqXgs2Az7UxGl39gjRyw=";
   };
 }
