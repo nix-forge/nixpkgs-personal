@@ -146,7 +146,7 @@ Self-hosted music discovery and sonic analysis for media servers.
 
 [Recipe](../pkgs/by-name/au/audiomuse-ai/package.nix) · [Package guide](../pkgs/by-name/au/audiomuse-ai/README.md) · [Upstream](https://github.com/NeptuneHub/AudioMuse-AI)
 
-- `x86_64-linux`: 3.8.0; [AGPL-3.0-only](https://spdx.org/licenses/AGPL-3.0-only.html).
+- `x86_64-linux`: 3.8.1; [AGPL-3.0-only](https://spdx.org/licenses/AGPL-3.0-only.html).
 
 Hosted CI: Manual CI audit: the ML package requires a 1.1 GiB download, a 4 GiB unpacked closure, and tens of thousands of upstream dependency tests on x86 Linux.
 
@@ -479,9 +479,9 @@ Matt Pocock's Agent Skills catalog.
 
 [Recipe](../pkgs/by-name/ma/mattpocock-skills/package.nix) · [Package guide](../pkgs/by-name/ma/mattpocock-skills/README.md) · [Upstream](https://github.com/mattpocock/skills)
 
-- `aarch64-darwin`: unstable-2026-12-06; [MIT](https://spdx.org/licenses/MIT.html).
-- `aarch64-linux`: unstable-2026-12-06; [MIT](https://spdx.org/licenses/MIT.html).
-- `x86_64-linux`: unstable-2026-12-06; [MIT](https://spdx.org/licenses/MIT.html).
+- `aarch64-darwin`: unstable-2026-12-08; [MIT](https://spdx.org/licenses/MIT.html).
+- `aarch64-linux`: unstable-2026-12-08; [MIT](https://spdx.org/licenses/MIT.html).
+- `x86_64-linux`: unstable-2026-12-08; [MIT](https://spdx.org/licenses/MIT.html).
 
 ```sh
 nix build github:nix-forge/nixpkgs-personal#mattpocock-skills
@@ -695,9 +695,9 @@ Agent skills catalog from pstack.
 
 [Recipe](../pkgs/by-name/ps/pstack-skills/package.nix) · [Package guide](../pkgs/by-name/ps/pstack-skills/README.md) · [Upstream](https://github.com/cursor/plugins/tree/main/pstack)
 
-- `aarch64-darwin`: unstable-2026-12-05; [MIT](https://spdx.org/licenses/MIT.html).
-- `aarch64-linux`: unstable-2026-12-05; [MIT](https://spdx.org/licenses/MIT.html).
-- `x86_64-linux`: unstable-2026-12-05; [MIT](https://spdx.org/licenses/MIT.html).
+- `aarch64-darwin`: unstable-2026-12-11; [MIT](https://spdx.org/licenses/MIT.html).
+- `aarch64-linux`: unstable-2026-12-11; [MIT](https://spdx.org/licenses/MIT.html).
+- `x86_64-linux`: unstable-2026-12-11; [MIT](https://spdx.org/licenses/MIT.html).
 
 ```sh
 nix build github:nix-forge/nixpkgs-personal#pstack-skills
@@ -788,7 +788,7 @@ Music streaming client patched with SpotX-Bash and signed as a complete macOS bu
 
 [Recipe](../pkgs/by-name/sp/spotify-spotx/package.nix) · [Package guide](../pkgs/by-name/sp/spotify-spotx/README.md) · [Upstream](https://github.com/SpotX-Official/SpotX-Bash)
 
-- `aarch64-darwin`: 1.3.12.2781; unfree; includes unfree terms.
+- `aarch64-darwin`: 1.3.13.2972; unfree; includes unfree terms.
 - `x86_64-linux`: 1.2.95.453.g0eeebbed; unfree; includes unfree terms.
 
 Hosted CI: Evaluation only: CI would execute Spotify modifications covered by the service's alteration and ad-blocking restrictions.
