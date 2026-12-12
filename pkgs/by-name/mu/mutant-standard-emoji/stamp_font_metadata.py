@@ -21,5 +21,5 @@ records = {
 for name_id, value in records.items():
     font["name"].setName(value, name_id, 3, 1, 0x409)
 # OpenType uses seconds since 1904. Use the release month for both timestamps.
-font["head"].created = font["head"].modified = 3800044800  # ty: ignore[unresolved-attribute] -- fontTools populates head fields dynamically from its binary structure.
+font["head"].created = font["head"].modified = 3800044800  # ty: ignore[missing-attribute] -- fontTools populates head fields dynamically from its binary structure.
 font.save(path)
