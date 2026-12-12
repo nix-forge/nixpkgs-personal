@@ -14,7 +14,8 @@ that download Python and FFmpeg. Supply those tools from Nix at runtime using
 The reviewed lockfile selects `tar` 8.1.8 for its archive security fixes.
 The parser consumes GNU and PAX metadata before constructing filesystem
 entries, including GNU names and links terminated by a NUL. The package
-uses the upstream CommonJS and ES module entry points.
+uses the upstream CommonJS and ES module entry points. The policy also
+selects node-gyp 13.2.0, which uses tar 8 for Node header downloads.
 
 The dependency policy pins the reviewed parser, proxy, transport, image and
 archive updates. The explicit glob 14 override retains cacache's CommonJS API;
