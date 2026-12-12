@@ -1,0 +1,113 @@
+--- a/src/runtime.ts
++++ b/src/runtime.ts
+@@ -2,7 +2,6 @@
+ import AdmZip from 'adm-zip';
+ import crypto from 'crypto';
+ import * as io from 'engine.io';
+-import { once } from 'events';
+ import express, { Request, Response } from 'express';
+ import { ParamsDictionary } from 'express-serve-static-core';
+ import fs from 'fs';
+@@ -11,7 +10,7 @@
+ import path from 'path';
+ import { ParsedQs } from 'qs';
+ import semver from 'semver';
+-import { Parser as TarParser } from 'tar';
++import { entries as tarEntries } from 'tar';
+ import { URL } from "url";
+ import WebSocket, { Server as WebSocketServer } from "ws";
+ import { computeClusterObjectHash } from './cluster/cluster-hash';
+@@ -559,61 +558,40 @@
+             family: 4,
+         });
+         console.log('downloaded tarball', tarball?.length);
+-        try {
+-            const pp = new TarParser();
+-        }
+-        catch (e) {
+-            throw e;
+-        }
+-        const parse = new TarParser();
+-        const files: { [name: string]: Buffer } = {};
+-
+-        parse.on('entry', async (entry: any) => {
+-            console.log('parsing entry', entry.path)
+-            const chunks: Buffer[] = [];
+-            entry.on('data', (data: Buffer) => chunks.push(data));
+-
+-            entry.on('end', () => {
+-                const buffer = Buffer.concat(chunks);
+-                files[entry.path] = buffer;
+-            })
++        const files = new Map<string, Buffer>();
++        for await (const entry of tarEntries(tarball)) {
++            console.log('parsing entry', entry.path);
++            files.set(entry.path, Buffer.from(await entry.arrayBuffer()));
++        }
++
++        console.log('npm package files:', [...files.keys()].join(', '));
++        const packageJsonEntry = files.get('package/package.json');
++        if (!packageJsonEntry)
++            throw new Error('package.json not found. are you behind a firewall?');
++        const packageJson = JSON.parse(packageJsonEntry.toString());
++
++        const pluginDependencies: string[] = packageJson.scrypted.pluginDependencies || [];
++        pluginDependencies.forEach(async (dep) => {
++            try {
++                const depId = this.findPluginDevice(dep);
++                if (depId)
++                    throw new Error('Plugin already installed.');
++                await this.installNpm(dep);
++            }
++            catch (e) {
++                console.log('Skipping', dep, ':', (e as Error).message);
++            }
+         });
+ 
+-        const ret = (async () => {
+-            await once(parse, 'end');
+-            console.log('npm package files:', Object.keys(files).join(', '));
+-            const packageJsonEntry = files['package/package.json'];
+-            if (!packageJsonEntry)
+-                throw new Error('package.json not found. are you behind a firewall?');
+-            const packageJson = JSON.parse(packageJsonEntry.toString());
+-
+-            const pluginDependencies: string[] = packageJson.scrypted.pluginDependencies || [];
+-            pluginDependencies.forEach(async (dep) => {
+-                try {
+-                    const depId = this.findPluginDevice(dep);
+-                    if (depId)
+-                        throw new Error('Plugin already installed.');
+-                    await this.installNpm(dep);
+-                }
+-                catch (e) {
+-                    console.log('Skipping', dep, ':', (e as Error).message);
+-                }
+-            });
+-
+-            const npmPackage = packageJson.name;
+-            const plugin = await this.datastore.tryGet(Plugin, npmPackage) || new Plugin();
+-
+-            plugin._id = npmPackage;
+-            plugin.packageJson = packageJson;
+-            plugin.zip = files['package/dist/plugin.zip']!.toString('base64');
+-            await this.datastore.upsert(plugin);
+-
+-            return this.installPlugin(plugin);
+-        })();
+-
+-        parse.write(tarball);
+-        parse.end();
+-        return ret;
++        const npmPackage = packageJson.name;
++        const plugin = await this.datastore.tryGet(Plugin, npmPackage) || new Plugin();
++
++        plugin._id = npmPackage;
++        plugin.packageJson = packageJson;
++        plugin.zip = files.get('package/dist/plugin.zip')!.toString('base64');
++        await this.datastore.upsert(plugin);
++
++        return this.installPlugin(plugin);
+     }
+ 
+     async installPlugin(plugin: Plugin, pluginDebug?: PluginDebug): Promise<PluginHost> {

@@ -6,7 +6,6 @@
   nodejs_24,
   python3,
   pkg-config,
-  esbuild,
   vips,
   librsvg,
 }:
@@ -47,6 +46,7 @@ buildNpmPackage (finalAttrs: {
     inherit (source) hash;
   };
   sourceRoot = "source/server";
+  patches = [ ./tar-8-reader.patch ];
 
   postPatch = ''
     source ${
@@ -67,7 +67,6 @@ buildNpmPackage (finalAttrs: {
   nativeBuildInputs = [
     python3
     pkg-config
-    esbuild
   ];
   buildInputs = [ nativeVips ];
   env = {
@@ -75,11 +74,7 @@ buildNpmPackage (finalAttrs: {
     SHARP_FORCE_GLOBAL_LIBVIPS = "1";
   };
   buildPhase = ''
-    source ${
-      replaceVars ./scripts/build-phase.sh {
-        tarPatch = "${./pax-entry-metadata.patch}";
-      }
-    }
+    source ${./scripts/build-phase.sh}
   '';
 
   # The upstream postinstall downloads a Python interpreter and ffmpeg-static
