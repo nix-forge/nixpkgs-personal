@@ -309,9 +309,9 @@ Google Fonts catalog with duplicate primary font families excluded.
 
 [Recipe](../pkgs/by-name/go/google-fonts-design/package.nix) · [Package guide](../pkgs/by-name/go/google-fonts-design/README.md) · [Upstream](https://fonts.google.com)
 
-- `aarch64-darwin`: 0-unstable-2026-03-13; [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html), [OFL-1.1](https://spdx.org/licenses/OFL-1.1.html), [Ubuntu-font-1.0](https://spdx.org/licenses/Ubuntu-font-1.0.html).
-- `aarch64-linux`: 0-unstable-2026-03-13; [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html), [OFL-1.1](https://spdx.org/licenses/OFL-1.1.html), [Ubuntu-font-1.0](https://spdx.org/licenses/Ubuntu-font-1.0.html).
-- `x86_64-linux`: 0-unstable-2026-03-13; [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html), [OFL-1.1](https://spdx.org/licenses/OFL-1.1.html), [Ubuntu-font-1.0](https://spdx.org/licenses/Ubuntu-font-1.0.html).
+- `aarch64-darwin`: 0-unstable-2026-11-08; [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html), [OFL-1.1](https://spdx.org/licenses/OFL-1.1.html), [Ubuntu-font-1.0](https://spdx.org/licenses/Ubuntu-font-1.0.html).
+- `aarch64-linux`: 0-unstable-2026-11-08; [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html), [OFL-1.1](https://spdx.org/licenses/OFL-1.1.html), [Ubuntu-font-1.0](https://spdx.org/licenses/Ubuntu-font-1.0.html).
+- `x86_64-linux`: 0-unstable-2026-11-08; [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html), [OFL-1.1](https://spdx.org/licenses/OFL-1.1.html), [Ubuntu-font-1.0](https://spdx.org/licenses/Ubuntu-font-1.0.html).
 
 ```sh
 nix build github:nix-forge/nixpkgs-personal#google-fonts-design
@@ -601,8 +601,8 @@ Login greeter with keyboard status, clock and confirmed power actions.
 
 [Recipe](../pkgs/by-name/no/noctalia-greeter-personal/package.nix) · [Package guide](../pkgs/by-name/no/noctalia-greeter-personal/README.md) · [Upstream](https://github.com/noctalia-dev/noctalia-greeter)
 
-- `aarch64-linux`: 1.7.0; [MIT](https://spdx.org/licenses/MIT.html).
-- `x86_64-linux`: 1.7.0; [MIT](https://spdx.org/licenses/MIT.html).
+- `aarch64-linux`: 1.7.1; [MIT](https://spdx.org/licenses/MIT.html).
+- `x86_64-linux`: 1.7.1; [MIT](https://spdx.org/licenses/MIT.html).
 
 ```sh
 nix build github:nix-forge/nixpkgs-personal#noctalia-greeter-personal
