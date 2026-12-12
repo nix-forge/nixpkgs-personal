@@ -62,7 +62,7 @@ def main():
         repairs[name] = {"code": code.strip(), "donor": donor_name}
     donor_data = fallback["CBDT"].strikeData[-1]
     for strike, data in zip(font["CBLC"].strikes, font["CBDT"].strikeData, strict=True):
-        ppem = strike.bitmapSizeTable.ppemY  # ty: ignore[unresolved-attribute] -- fontTools populates ppemY from the binary EBLC structure.
+        ppem = strike.bitmapSizeTable.ppemY  # ty: ignore[missing-union-attribute] -- fontTools populates ppemY from the binary EBLC structure.
         for name, repair in repairs.items():
             if name in data:
                 continue
