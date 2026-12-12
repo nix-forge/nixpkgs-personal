@@ -11,18 +11,10 @@ development dependencies, and skips upstream install scripts
 that download Python and FFmpeg. Supply those tools from Nix at runtime using
 `SCRYPTED_PYTHON_PATH` and `SCRYPTED_FFMPEG_PATH`.
 
-The reviewed lockfile selects `tar` 7.5.21 for its archive security fixes,
-with a package-local `minizlib` 3.1.0 resolution. Other consumers retain
-their existing compression dependency. The installed tar package includes its
-Blue Oak Model License 1.0.0 notice. Install checks exercise the actual parser,
-archive extraction and compiled Scrypted installation method with local fixtures.
-A local metadata guard keeps pending PAX fields off intermediary GNU/PAX
-headers and truncates GNU names and links at the first NUL, including when
-newlines follow it. The build regenerates both CommonJS and ES module bundles from the
-patched modules using the upstream flags. Retain this patch until the same
-regressions pass against an unmodified upstream release.
-The default compression-ratio guard remains enabled; it does not impose an
-absolute archive-size or entry-count budget.
+The reviewed lockfile selects `tar` 8.1.8 for its archive security fixes.
+The parser consumes GNU and PAX metadata before constructing filesystem
+entries, including GNU names and links terminated by a NUL. The package
+uses the upstream CommonJS and ES module entry points.
 
 The dependency policy pins the reviewed parser, proxy, transport, image and
 archive updates. The explicit glob 14 override retains cacache's CommonJS API;
