@@ -168,10 +168,9 @@ jobs:
           python3 .github/scripts/partition_packages.py >> "$GITHUB_OUTPUT"
   build:
     name: ${{ matrix.name }}
-    needs: [lint, flake, plan-build]
+    needs: [flake, plan-build]
     if: >-
-      !cancelled() && needs.lint.result == 'success' && needs.flake.result == 'success' && needs.plan-build.result
-      == 'success'
+      !cancelled() && needs.flake.result == 'success' && needs.plan-build.result == 'success'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan-build.outputs.matrix) }}
@@ -216,7 +215,7 @@ jobs:
         run: bash .github/scripts/build-affected.sh
   build-complete:
     name: Build (${{ matrix.system }})
-    needs: [build]
+    needs: [lint, build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -226,10 +225,11 @@ jobs:
       matrix:
         system: [x86_64-linux, aarch64-linux, aarch64-darwin]
     steps:
-      - name: Require every native build shard to pass
+      - name: Require lint and every native build shard to pass
         env:
+          LINT_RESULT: ${{ needs.lint.result }}
           BUILD_RESULT: ${{ needs.build.result }}
-        run: test "$BUILD_RESULT" = success
+        run: test "$LINT_RESULT" = success && test "$BUILD_RESULT" = success
   expensive-audiomuse-audit:
     needs: [source-start]
     name: Manual AudioMuse AI audit
