@@ -7892,7 +7892,7 @@
       "name": "apple-sf-compact",
       "kind": "dmg",
       "url": "https://devimages-cdn.apple.com/design/resources/download/SF-Compact.dmg",
-      "hash": "sha256-vdUBRbrITmSDsmYSctPF5bSn6Yf8F9LK6kDxsVIXr3A=",
+      "hash": "sha256-R2AE8EJpRIDKRlar5JNrJ1mOPVhCYViiCWGSeiIRutI=",
       "files": [
         {
           "path": "payload-0/Library/Fonts/SF-Compact-Display-Black.otf",
@@ -8105,7 +8105,7 @@
           ]
         }
       ],
-      "version": "27.3.1795223484"
+      "version": "27.3.1796975360"
     },
     {
       "name": "apple-sf-georgian",
@@ -8258,7 +8258,7 @@
       "name": "apple-sf-pro",
       "kind": "dmg",
       "url": "https://devimages-cdn.apple.com/design/resources/download/SF-Pro.dmg",
-      "hash": "sha256-CtitFyghLPSBIGyYseX4r+bo2XPhTRw30SXW5Uma1u0=",
+      "hash": "sha256-W5FliCV8KIw7PISpE96NUmipbppqCYofjZFgQodGBcY=",
       "files": [
         {
           "path": "payload-0/Library/Fonts/SF-Pro-Display-Black.otf",
@@ -8543,8 +8543,8 @@
           ]
         }
       ],
-      "version": "27.3.1795223492"
+      "version": "27.3.1796975369"
     }
   ],
-  "version": "2026-12-04"
+  "version": "2026-12-16"
 }
