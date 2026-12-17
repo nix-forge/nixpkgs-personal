@@ -1,7 +1,7 @@
 {
-  version = "26304.1206.5384.1209";
+  version = "26334.2006.5488.1498";
   src = {
-    url = "https://statics.teams.cdn.office.net/production-osx/26304.1206.5384.1209/MicrosoftTeams.pkg";
-    hash = "sha256-UjwXOULxN134wo/pchcRMTy1ZFYlehgCU6gL8ndIvoM=";
+    url = "https://statics.teams.cdn.office.net/production-osx/26334.2006.5488.1498/MicrosoftTeams.pkg";
+    hash = "sha256-AIj/ABgKYOqdb1XgDrOAMa/wQH3ZqvMytT4x/h+Ikyg=";
   };
 }
