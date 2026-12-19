@@ -1,12 +1,12 @@
 {
-  version = "3.1.1.0";
-  releaseTag = "3.1.1";
+  version = "3.2.0.0";
+  releaseTag = "3.2.0";
   targetAbi = "10.10.0.0";
-  pluginRev = "afb2e7356ebc6756d6fc730905ff0895c3c84ceb";
-  pluginHash = "sha256-d7TLCHIGaMTDG/Ck259/t6BNi9BpAxAnhu9vAk8gkO0=";
-  manifestRev = "afb2e7356ebc6756d6fc730905ff0895c3c84ceb";
-  manifestHash = "sha256-EJDTwQxy8KUYVr1J/q+XCEcpRB3PZRQMljS3mFQAghI=";
-  webVersion = "3.1.1";
-  webRev = "d71d84604fbacfb5f2deb0589b1486cb22f43244";
-  webHash = "sha256-bMuiuYT0ApAocs4dIunmkZzCDVJsXWczFYnOJulyZYY=";
+  pluginRev = "6d9a6c4e862717b3e841cd34733ad40fd1d3c65a";
+  pluginHash = "sha256-VugJo04NjjmHRhiF8r1cmqhKYnFb2HQ4yPWDMkSE9+k=";
+  manifestRev = "6d9a6c4e862717b3e841cd34733ad40fd1d3c65a";
+  manifestHash = "sha256-dAtzig+v1iGipwVj+oMr4PnegEhReUAtLt9Q49RZDT0=";
+  webVersion = "3.2.0";
+  webRev = "d0eb05edd1cef0602fbb4483dc924f878547f00c";
+  webHash = "sha256-aZpkMXgNUaShrEKa2DzCSpXcyQGyfYsgMWImnWhfNO4=";
 }
