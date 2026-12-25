@@ -122,7 +122,8 @@ incoming upstream scope. It does not inject this collection's outputs into
 another personal package. Explicit `.override` remains available.
 
 Run `just test` for library functions. CI also evaluates all three systems
-and builds eligible affected packages on matching runners. Project-authored
+and builds eligible affected packages on matching runners. A package whose
+derivation is the same as on the base commit gets no runner. Project-authored
 package independence, updater behavior and application regression suites have
 been removed.
 
