@@ -20,6 +20,9 @@ SHARED_PATHS = re.compile(
 )
 PACKAGE_PATH = re.compile(r"^pkgs/by-name/[^/]+/([^/]+)/")
 PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+._-]*")
+DERIVATION = re.compile(r"/nix/store/[a-z0-9]{32}-.+\.drv")
+# Bound the memory of each evaluator, as build-affected.sh does.
+EVALUATION_BATCH = 32
 
 
 def positive_weight(value, name):
@@ -72,7 +75,7 @@ def exclusions():
     return set(policy)
 
 
-def package_names(system):
+def evaluate(reference, function):
     result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [  # ruff: ignore[start-process-with-partial-path]
             "nix",
@@ -82,15 +85,59 @@ def package_names(system):
             "allow-import-from-derivation",
             "false",
             "--json",
-            f".#packages.{system}",
+            reference,
             "--apply",
-            "builtins.attrNames",
+            function,
         ],
         check=True,
         stdout=subprocess.PIPE,
         text=True,
     )
-    return set(json.loads(result.stdout))
+    return json.loads(result.stdout)
+
+
+def package_names(system):
+    return set(evaluate(f".#packages.{system}", "builtins.attrNames"))
+
+
+def derivations(source, system, names):
+    # Names that the source does not provide are absent from the result.
+    result = {}
+    for offset in range(0, len(names), EVALUATION_BATCH):
+        batch = names[offset : offset + EVALUATION_BATCH]
+        if not all(PACKAGE_NAME.fullmatch(name) for name in batch):
+            raise ValueError("Unexpected package name")
+        # The validated names need no escaping inside a Nix string.
+        wanted = " ".join(f'"{name}" = null;' for name in batch)
+        result |= evaluate(
+            f"{source}#packages.{system}",
+            "packages: builtins.mapAttrs (_: package: package.drvPath)"
+            f" (builtins.intersectAttrs {{ {wanted} }} packages)",
+        )
+    if not all(DERIVATION.fullmatch(path) for path in result.values()):
+        raise ValueError("Unexpected derivation path")
+    return result
+
+
+def unchanged_packages(system, names, base):
+    # A package with the same derivation as on the base commit needs no runner.
+    if not base or not names:
+        return set()
+    try:
+        current = derivations(".", system, names)
+        previous = derivations(f"git+file://{Path.cwd()}?rev={base}", system, names)
+    except (subprocess.CalledProcessError, TypeError, ValueError) as error:
+        # The build jobs compare again and report evaluation errors per package.
+        sys.stderr.write(
+            f"::notice::Comparison unavailable for {system} ({type(error).__name__});"
+            " planning all packages.\n"
+        )
+        return set()
+    return {
+        name
+        for name in names
+        if name in current and current[name] == previous.get(name)
+    }
 
 
 def partition(names, default, weights):
@@ -135,7 +182,12 @@ def main():
     for system, runner in RUNNERS.items():
         available = package_names(system) if changed is None or changed else set()
         selected = available if changed is None else available & changed
-        shards = partition(selected - excluded, default, weights)
+        selected -= excluded
+        unchanged = unchanged_packages(system, sorted(selected), base)
+        sys.stderr.write(
+            f"{system}: {len(selected - unchanged)} of {len(selected)} packages to build\n"
+        )
+        shards = partition(selected - unchanged, default, weights)
         for index, packages in enumerate(shards):
             # Both Linux 2/2 names are required by the existing repository rules.
             label = f"{index + 1}/6"
