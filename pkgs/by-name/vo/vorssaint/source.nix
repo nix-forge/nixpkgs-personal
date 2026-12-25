@@ -1,9 +1,9 @@
 {
-  version = "3.4.6";
+  version = "3.4.7";
   src = {
     owner = "vorssaint";
     repo = "vorssaint-utils";
-    rev = "fe2010cc7c76bad6fcaab035b37355da989f7553";
-    hash = "sha256-mAvHfvIdnuaCf7uRsaHPepaPfb3LrmncXIBJIAuGQ/8=";
+    rev = "2ae34b78335ac67be9c3488a503aab13477e8551";
+    hash = "sha256-bqZaQdI3nB0n8Pb/9+ztPbKNJEl6fH7S8l2fj0IW+U4=";
   };
 }
