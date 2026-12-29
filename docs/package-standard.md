@@ -50,6 +50,40 @@ Use `fetchSwiftPMDeps` for locked external Git dependencies. Direct `swiftc`
 builds need `swift` but not `swiftpm`. See the [pinned Swift packaging
 research](swift-packaging-research.md) for the scope and exceptions.
 
+On Darwin, the deployment target is the higher of the package's own minimum and
+`stdenv.hostPlatform.darwinMinVersion`. A package with no minimum of its own
+follows the Nixpkgs default. When upstream or a required feature needs a newer
+release, name that release and keep the default once it is newer:
+
+```nix
+minimumMacOS =
+  if lib.versionOlder stdenv.hostPlatform.darwinMinVersion "27.3" then
+    "27.3"
+  else
+    stdenv.hostPlatform.darwinMinVersion;
+```
+
+Use the same value for `LSMinimumSystemVersion`. SwiftPM and `cc` follow
+`MACOSX_DEPLOYMENT_TARGET`, so put `darwinMinVersionHook minimumMacOS` in
+`buildInputs` instead of setting the variable. SwiftPM builds its products for
+the minimum in `Package.swift`, so make a manifest with a fixed minimum take
+this value. SwiftPM rejects a minimum newer than its SDK supports. Until
+Nixpkgs has that SDK, pass the target in `swiftpmFlags` as `-Xswiftc -target`.
+
+Every direct `swiftc` call passes `-target`, with
+`${stdenv.hostPlatform.swift.triple}` when the package follows the default.
+Without it, `swiftc` targets the build machine's macOS release, even when
+`MACOSX_DEPLOYMENT_TARGET` or `darwinMinVersionHook` is set. Give an installed
+dylib an install name under `$out`, and sign modified bundles in `postFixup`.
+These follow the Nixpkgs [Darwin
+notes](https://nixos.org/manual/nixpkgs/unstable/#sec-darwin) and [Swift
+platform
+properties](https://nixos.org/manual/nixpkgs/unstable/#ssec-swift-platform-properties).
+
+Do not write a Swift language mode as a number. `swiftc` defaults to mode 5
+even when the compiler is newer, so pass
+`-swift-version ${lib.versions.major swift.version}`.
+
 Keep build expressions local so package evaluation does not import a derivation
 output. Evaluation checks disable import-from-derivation. Fetch immutable or versioned sources with verified content hashes. Keep network
 access out of ordinary build phases. Minimize local source sets so editing a
@@ -219,7 +253,6 @@ See [testing](testing.md) for the current execution boundary.
 CI evaluates all packages and builds eligible changed packages on matching Linux
 and macOS runners. The reasoned exclusions in `.github/ci-policy.json` govern
 hosted builds; see [the licensing policy](package-licensing.md#hosted-builds).
-Packaging or check-infrastructure changes select every output. Both first-party Swift
-packages run their quality suites and address/thread sanitizers. Build-time
+Packaging or check-infrastructure changes select every output. Build-time
 checks do not establish GUI behavior, bit-for-bit reproducibility, or future
 availability of upstream downloads; report those separately when relevant.

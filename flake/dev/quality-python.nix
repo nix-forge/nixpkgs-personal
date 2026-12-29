@@ -9,6 +9,7 @@ pkgs.python3.withPackages (
     packaging
     pillow
     pyyaml
+    skia-pathops
     sigstore
     sqlalchemy
     uharfbuzz

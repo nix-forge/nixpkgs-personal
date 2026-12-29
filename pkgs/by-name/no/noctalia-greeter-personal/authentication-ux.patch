@@ -19,8 +19,26 @@ index 80ace2d7fdfb2c2fc8e894ef822e7c14cd321811..1cbe4a1de891380836c07458949d1f09
  
  # Required for a declarative Synced look (same keys Sync writes under [appearance.palette]).
  # When complete, this wins over Sync's sync.toml appearance.
+diff --git a/meson.build b/meson.build
+index aa76f5f6e768dddbbc3724df6520fd8cc202b48c..de44847ad1e769c10fa56a5a929e72999e5340a3 100644
+--- a/meson.build
++++ b/meson.build
+@@ -597,7 +597,12 @@ greeter_user_switch_test = executable(
+   dependencies: _greeter_dependencies + [dependency('threads')],
+   include_directories: _greeter_inc,
+   cpp_args: ['-Wall', '-Wextra', '-Wpedantic', '-Wconversion', '-Wshadow'],
+-  link_args: ['-Wl,--wrap=wl_proxy_add_listener', '-Wl,--wrap=wl_display_get_fd'],
++  link_args: [
++    '-Wl,--wrap=wl_proxy_add_listener',
++    '-Wl,--wrap=wl_display_get_fd',
++    '-Wl,--wrap=_ZN5power8powerOffEv',
++    '-Wl,--wrap=_ZN5power6rebootEv',
++  ],
+   build_by_default: false,
+ )
+ 
 diff --git a/src/greeter/greeter.cpp b/src/greeter/greeter.cpp
-index 2877b0dd277cef85932b28a765c3f9d95e80e05b..b7dabd6f984671e400f46c0dfb3ba7144ea70a9b 100644
+index 9cf14ae6a715968c1fcc6ffa4cae548bf8be6bcd..02663224d7968ffa3375be76d5b4957667ef2784 100644
 --- a/src/greeter/greeter.cpp
 +++ b/src/greeter/greeter.cpp
 @@ -156,6 +156,7 @@ int Greeter::run(WaylandClient& client, const std::atomic<bool>& shutdownRequest
@@ -141,7 +159,7 @@ index 9107b7fa547cd544460cde4aaf92520a0928abb5..53e0174dea960b08e14fe126eeee82ef
      std::optional<std::string> powerButtonsPosition;
      std::optional<std::string> schemeSelectorPosition;
 diff --git a/src/greeter/greeter_surface.cpp b/src/greeter/greeter_surface.cpp
-index 8fc3a68aa08d50344ebe1531669347635fc92092..7d913d9227866151c51d57834e191e328b6c4f9a 100644
+index 8fc3a68aa08d50344ebe1531669347635fc92092..a51f6d195474fe166031d403c65ef061bad3ee07 100644
 --- a/src/greeter/greeter_surface.cpp
 +++ b/src/greeter/greeter_surface.cpp
 @@ -40,7 +40,9 @@
@@ -717,7 +735,7 @@ index 8fc3a68aa08d50344ebe1531669347635fc92092..7d913d9227866151c51d57834e191e32
 +
 +void GreeterSurface::requestPowerAction(greeter::PowerAction action) {
 +  // Do not interrupt a PAM conversation with a destructive action.
-+  if (m_authenticating || m_sharedAuthBlocked || m_powerConfirmation.active())
++  if (m_authenticating || m_authCancelRequested || m_sharedAuthBlocked || m_powerConfirmation.active())
 +    return;
 +  closeMenus();
 +  Button* invoker = action == greeter::PowerAction::Shutdown ? m_shutdownButton
@@ -745,7 +763,7 @@ index 8fc3a68aa08d50344ebe1531669347635fc92092..7d913d9227866151c51d57834e191e32
 +  const auto action = m_powerConfirmation.accept();
 +  if (!action)
 +    return;
-+  if (m_authenticating || m_sharedAuthBlocked) {
++  if (m_authenticating || m_authCancelRequested || m_sharedAuthBlocked) {
 +    cancelPowerAction();
 +    return;
 +  }
@@ -1246,6 +1264,99 @@ index 960760aa34f71fde691eeabfc6f1a3aaea9d9290..9b9e54ab7ee5df3d34b85ff71f23044f
    [[nodiscard]] xdg_wm_base* xdgWmBase() const noexcept { return m_xdgWmBase; }
    [[nodiscard]] wp_fractional_scale_manager_v1* fractionalScaleManager() const noexcept {
      return m_fractionalScaleManager;
+diff --git a/tests/greeter_user_switch_test.cpp b/tests/greeter_user_switch_test.cpp
+index 459640bcc1cfc2314dbe3b4614e5aa1e507285d9..a63621c6c300eadf7ff2c0f1fa93c9951721a023 100644
+--- a/tests/greeter_user_switch_test.cpp
++++ b/tests/greeter_user_switch_test.cpp
+@@ -30,6 +30,8 @@ namespace {
+   std::vector<GreeterWindow*> windows;
+   WaylandSeat* seat = nullptr;
+   std::atomic<unsigned> eventLoopIterations{0};
++  int shutdowns = 0;
++  int reboots = 0;
+ 
+   void require(bool condition, const char* message) {
+     if (!condition) {
+@@ -243,6 +245,49 @@ allow_empty_password = true
+       finish(server, greeter, client);
+       return;
+     }
++    if (stage == "power-dialog") {
++      const auto shiftTab = [&greeter] { greeter.onKeyboardEvent(XKB_KEY_Tab, 0, KeyMod::Shift, true, false); };
++      // Shift+Tab from the password reaches the shut down button. Its dialog takes every key,
++      // and Enter alone cancels.
++      shiftTab();
++      key(greeter, XKB_KEY_Return);
++      type(greeter, "must-not-reach-the-field");
++      key(greeter, XKB_KEY_Return);
++      require(shutdowns == 0, "the dialog shut down without a choice");
++      server.noRequest();
++      key(greeter, XKB_KEY_Tab);
++      submit(greeter, "old-account-token");
++      server.request("create_session");
++      // Escape cancels the login. No power action starts until the cancellation ends.
++      key(greeter, XKB_KEY_Escape);
++      const auto confirmShutdown = [&] {
++        shiftTab();
++        key(greeter, XKB_KEY_Return);
++        key(greeter, XKB_KEY_Tab);
++        key(greeter, XKB_KEY_Return);
++      };
++      confirmShutdown();
++      require(shutdowns == 0, "a power action interrupted the pending login");
++      server.prompt(greeter, client, "secret");
++      server.request("cancel_session");
++      server.reply(greeter, client, {{"type", "success"}});
++      selectUser(greeter, 0, "dummy-user-01");
++      submit(greeter, "new-account-token");
++      require(server.request("create_session").at("username") == "dummy-user-01", "power dialog blocked the new login");
++      server.prompt(greeter, client, "secret");
++      require(
++          server.request("post_auth_message_response").at("response") == "new-account-token",
++          "keys typed into the power dialog reached the password"
++      );
++      server.reply(
++          greeter, client, {{"type", "error"}, {"error_type", "auth_error"}, {"description", "Wrong password"}}
++      );
++      server.request("cancel_session");
++      server.reply(greeter, client, {{"type", "success"}});
++      confirmShutdown();
++      require(shutdowns == 1 && reboots == 0, "confirming did not shut down once");
++      return;
++    }
+     submit(greeter, "old-account-token");
+     require(server.request("create_session").at("username") == "user-switch-test", "wrong initial account");
+ 
+@@ -350,6 +395,16 @@ extern "C" int __wrap_wl_display_get_fd(wl_display* display) {
+   return __real_wl_display_get_fd(display);
+ }
+ 
++// The power dialog is driven for real, so the actions behind it only count.
++extern "C" bool __wrap__ZN5power8powerOffEv() {
++  ++shutdowns;
++  return true;
++}
++extern "C" bool __wrap__ZN5power6rebootEv() {
++  ++reboots;
++  return true;
++}
++
+ int main(int argc, char** argv) {
+   try {
+     require(argc == 2, "test stage is required");
+diff --git a/tests/greeter_user_switch_test.sh b/tests/greeter_user_switch_test.sh
+index 036945230864e0a3223262127e7e9993ac200b4e..4655249cf70d49ae31ad748c5268f83e402e330a 100644
+--- a/tests/greeter_user_switch_test.sh
++++ b/tests/greeter_user_switch_test.sh
+@@ -9,7 +9,7 @@ trap 'rm -rf "$test_dir"' EXIT INT TERM
+ mkdir "$test_dir/runtime" "$test_dir/state"
+ chmod 700 "$test_dir/runtime"
+ 
+-for stage in credential-pending create-pending create-info prompt-waiting cancel-reselect old-error old-info error-cancel-pending cancel-error same-output idle-switch handoff; do
++for stage in credential-pending create-pending create-info prompt-waiting cancel-reselect old-error old-info error-cancel-pending cancel-error same-output idle-switch power-dialog handoff; do
+   if ! env \
+     XDG_RUNTIME_DIR="$test_dir/runtime" \
+     NOCTALIA_GREETER_STATE_DIR="$test_dir/state" \
 diff --git a/tests/legacy_staging_compatibility_test.cpp b/tests/legacy_staging_compatibility_test.cpp
 index 3e3d3754092230d3f6af85964900c824000765ee..4744c511d89a497f6db29a40895070ffba64c4b8 100644
 --- a/tests/legacy_staging_compatibility_test.cpp

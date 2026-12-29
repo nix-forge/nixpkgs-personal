@@ -184,11 +184,6 @@ def python_source(metadata: dict, allowed_dependencies: set[str]) -> tuple[str, 
 
 
 def fallback_sources() -> dict[str, str]:
-    sqlalchemy_version, sqlalchemy_hash = python_source(
-        pypi("sqlalchemy"), {"typing-extensions", "greenlet"}
-    )
-    cython_version, cython_hash = python_source(pypi("cython"), set())
-    certifi_source = python_source(pypi("certifi"), set())
     requirement_type = importlib.import_module("packaging.requirements").Requirement
     arq = pypi("arq")
     arq_version, arq_hash = python_source(arq, {"redis", "click"})
@@ -206,16 +201,10 @@ def fallback_sources() -> dict[str, str]:
         pypi("redis", str(max(candidates))), {"pyjwt", "async-timeout"}
     )
     return {
-        "certifiVersion": certifi_source[0],
-        "certifiHash": certifi_source[1],
-        "cythonVersion": cython_version,
-        "cythonHash": cython_hash,
         "arqVersion": arq_version,
         "arqHash": arq_hash,
         "redisVersion": redis_version,
         "redisHash": redis_hash,
-        "sqlalchemyVersion": sqlalchemy_version,
-        "sqlalchemyHash": sqlalchemy_hash,
     }
 
 
@@ -390,9 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Wardrowbe -> {version} ({revision})")
     print(f"source: {source_hash}; npm: {npm_hash}")
     print(
-        f"fallbacks: ARQ {fallbacks['arqVersion']}, Redis {fallbacks['redisVersion']}, "
-        f"SQLAlchemy {fallbacks['sqlalchemyVersion']}, Cython {fallbacks['cythonVersion']}, "
-        f"certifi {fallbacks['certifiVersion']}"
+        f"fallbacks: ARQ {fallbacks['arqVersion']}, Redis {fallbacks['redisVersion']}"
     )
     for path, original in originals.items():
         print(f"{path.parent.name}: {field(original, 'version')} -> {version}")

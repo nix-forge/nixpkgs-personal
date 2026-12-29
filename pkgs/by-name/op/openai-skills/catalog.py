@@ -78,7 +78,7 @@ def install(source: Path, manifest: dict, names: list[str], output: Path) -> Non
         or set(names) - manifest["skills"].keys()
     ):
         raise ValueError("Select a nonempty list of unique reviewed skill names")
-    root = output / "share/agent-skills"
+    root = output / "share/skills" / f"{manifest['prefix']}-skills"
     root.mkdir(parents=True)
     for name in names:
         item = manifest["skills"][name]
@@ -139,7 +139,7 @@ def main() -> None:
 
 def verify(source: Path, manifest: dict, names: list[str], output: Path) -> None:
     """Check selection, notice retention and unchanged restricted contents."""
-    root = output / "share/agent-skills"
+    root = output / "share/skills" / f"{manifest['prefix']}-skills"
     expected = {f"{manifest['prefix']}-{name}" for name in names}
     if {path.name for path in root.iterdir()} != expected:
         raise ValueError("Installed selection differs from the requested skills")

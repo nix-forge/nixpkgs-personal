@@ -27,8 +27,7 @@
     {
       "files": [
         "pkgs/by-name/**/scripts/check_node_modules.mts",
-        "tests/check_node_modules.mts",
-        "pkgs/by-name/re/rea/scripts/check-install.mts"
+        "tests/check_node_modules.mts"
       ],
       "rules": {
         "eslint/no-await-in-loop": "off"

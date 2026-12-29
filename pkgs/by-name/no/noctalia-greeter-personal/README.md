@@ -1,17 +1,19 @@
 # Noctalia greeter with authentication feedback
 
-This variant of Nixpkgs' Noctalia Greeter 1.7.1 adds keyboard layout and
-Caps Lock feedback, stable authentication-status space, and explicit
-confirmation before shutdown, restart, or firmware restart. Cancel receives
-initial keyboard focus in the confirmation dialog. PAM and greetd remain the
-authentication authorities.
+This variant of Nixpkgs' Noctalia Greeter 1.7.3 adds keyboard layout and Caps
+Lock feedback, stable authentication-status space, and explicit confirmation
+before shutdown, restart, or firmware restart. Cancel receives initial keyboard
+focus in the confirmation dialog. PAM and greetd remain the authentication
+authorities.
+
+A power action cannot start while a login runs, while the greeter waits for
+greetd to acknowledge a cancelled login, or while another output owns the login.
 
 The password reveal control supports keyboard focus and activation. Clearing or
 submitting a password restores masking; pending authentication disables reveal.
 Cancelling a power confirmation restores focus to its invoking control. Pointer
 clicks activate only when released over the pressed control, so dragging away
-cancels a press. Rebuilding a closed menu preserves pointer presses on other
-controls, including the first power-button click from the password field.
+cancels a press.
 Placeholder text uses the theme's full readable text color.
 Text scaling follows the desktop independently of control and icon dimensions.
 Focus rings use the secondary role; errors clear when a new password is edited.
@@ -35,8 +37,8 @@ selection belong to the consuming configuration.
 On compact outputs, the decorative bottom logo is hidden when it would
 overlap the login panel.
 
-The Meson check exercises confirmation and cancellation without invoking power
-operations. The package build compiles the complete greeter and compositor.
+The Meson check drives the confirmation dialog, before and during a cancelled
+login, with the power operations replaced by counters. The package build compiles the complete greeter and compositor.
 These checks do not establish authentication, monitor wake or GPU behavior on a
 particular workstation.
 

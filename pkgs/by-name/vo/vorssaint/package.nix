@@ -20,10 +20,15 @@ let
   source = import ./source.nix;
   # SDK 27 uses SwiftUI macros, provided separately from the Swift 6.4 toolchain.
   usesSwiftUIMacros = lib.versionAtLeast swift.version "6.4";
+  openAppleMacros =
+    if open-apple-macros == null then
+      throw "Vorssaint requires Open Apple macros with this compiler"
+    else
+      open-apple-macros;
   macroFlags = lib.escapeShellArgs (
     lib.optionals usesSwiftUIMacros [
       "-external-plugin-path"
-      "${open-apple-macros}/lib/swift/host/plugins#${open-apple-macros}/libexec/swift/plugins/OpenAppleMacrosServer"
+      "${openAppleMacros}/lib/swift/host/plugins#${openAppleMacros}/libexec/swift/plugins/OpenAppleMacrosServer"
       # Disable only Swift's nested plugin sandbox; the Nix build stays sandboxed.
       "-disable-sandbox"
     ]
@@ -57,14 +62,6 @@ stdenv.mkDerivation (finalAttrs: {
     rcodesign
     swift
   ];
-  depsBuildBuild = lib.optionals usesSwiftUIMacros [
-    (
-      if open-apple-macros == null then
-        throw "Vorssaint requires Open Apple macros with this compiler"
-      else
-        open-apple-macros
-    )
-  ];
   buildInputs = [ sqlite ];
   strictDeps = true;
 
@@ -73,14 +70,13 @@ stdenv.mkDerivation (finalAttrs: {
   buildPhase = ''
     source ${
       replaceVars ./scripts/build-phase.sh {
-        icon_svg = "${./icon.svg}";
         menu_icon_svg = "${./menu-bar-icon.svg}";
-        pythonCheck1 = "${./scripts/build_icns_icon.py}";
         sqliteOverlay = ./write_sqlite_overlay.py;
         sqliteHeaders = "${lib.getDev sqlite}/include";
         sqliteLibraryPath = "${lib.getLib sqlite}/lib";
         sqliteCheck = ./check_sqlite.swift;
         deploymentTarget = ./scripts/read_deployment_target.py;
+        swiftArch = stdenv.hostPlatform.swift.arch;
         inherit macroFlags;
 
       }
@@ -92,6 +88,7 @@ stdenv.mkDerivation (finalAttrs: {
       replaceVars ./scripts/install-phase.sh {
         inherit pname;
         readme = "${./README.md}";
+        appIcons = ./compiled-icons;
       }
     }
   '';

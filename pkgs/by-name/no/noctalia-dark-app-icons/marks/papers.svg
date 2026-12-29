@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#f6e7df"/>
+      <stop offset="1" stop-color="#c4b9b5"/>
+    </linearGradient>
+    <linearGradient id="red-paper" x2="1" y2="1">
+      <stop stop-color="#fc8975"/>
+      <stop offset="1" stop-color="#d94850"/>
+    </linearGradient>
+  </defs>
+  <rect x="23" y="17" width="83" height="93" rx="10" transform="rotate(12 64 64)" fill="#797684"/>
+  <rect x="17" y="15" width="80" height="93" rx="10" transform="rotate(-12 64 64)" fill="#64789c"/>
+  <path d="M36 12h41l27 27v66a10 10 0 0 1-10 10H36a10 10 0 0 1-10-10V22a10 10 0 0 1 10-10Z" fill="url(#paper)"/>
+  <path d="M36 12h41l27 27v18H26V22a10 10 0 0 1 10-10Z" fill="url(#red-paper)"/>
+  <path d="M77 12v19a8 8 0 0 0 8 8h19" fill="#ffe0d6"/>
+  <path d="M40 34h22m-22 11h12" stroke="#fff1ed" stroke-width="4" stroke-linecap="round"/>
+  <path d="M59 86c3-3 7-3 10 0" fill="none" stroke="#302b34" stroke-width="5"/>
+  <g fill="none" stroke="#302b34" stroke-width="5">
+    <circle cx="47" cy="88" r="11"/>
+    <circle cx="81" cy="88" r="11"/>
+  </g>
+</svg>

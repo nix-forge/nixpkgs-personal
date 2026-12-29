@@ -1,0 +1,36 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": ["srgb:1,1,1,1", "srgb:0.87,0.87,0.87,1"]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": ["srgb:0.23,0.23,0.23,1", "srgb:0.08,0.08,0.08,1"]
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "fill-specializations": [
+            { "value": "automatic" },
+            {
+              "appearance": "dark",
+              "value": { "solid": "srgb:0.93,0.93,0.93,1" }
+            }
+          ],
+          "image-name": "monitor.svg",
+          "name": "Monitor"
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "circles": ["watchOS"],
+    "squares": "shared"
+  }
+}

@@ -1,0 +1,92 @@
+diff --git a/lib/core/files/resource_paths.cpp b/lib/core/files/resource_paths.cpp
+index 972187c2bde9e9eba039b5801183a4930bb103a3..1dffb0a0c271db72e80f26e433b02becf07b8113 100644
+--- a/lib/core/files/resource_paths.cpp
++++ b/lib/core/files/resource_paths.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "core/application_identity.h"
+ #include "core/log.h"
++#include "noctalia_ui_install_paths.h"
+ 
+ #include <algorithm>
+ #include <array>
+diff --git a/src/auth/pam_authenticator.cpp b/src/auth/pam_authenticator.cpp
+index 86879891e6b20d7d78a15d39ea12ed413344df7a..d7a1cbd5925c253c8a28fea7087dc3aff9cc56c9 100644
+--- a/src/auth/pam_authenticator.cpp
++++ b/src/auth/pam_authenticator.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "auth/pam_helper_protocol.h"
+ #include "core/log.h"
++#include "noctalia_install_paths.h"
+ 
+ #include <array>
+ #include <cerrno>
+@@ -330,7 +331,10 @@ PamAuthenticator::authenticateCurrentUser(std::string_view password, const Messa
+   }
+ 
+   kLog.warn("authentication failed rc={} ({})", reply.pamRc, pamError != nullptr ? pamError : "");
+-  return Result{.success = false, .message = pamError != nullptr ? pamError : messages.authenticationFailed};
++  // PAM's texts are for developers, and "Authentication failure" is all it says about a wrong
++  // password. Its other reasons, such as an expired account, name something the user can act on.
++  const bool wrongPassword = reply.pamRc == PAM_AUTH_ERR || pamError == nullptr;
++  return Result{.success = false, .message = wrongPassword ? messages.authenticationFailed : pamError};
+ }
+ 
+ std::string PamAuthenticator::currentUsername() {
+diff --git a/src/theme/firefox_theme/firefox_theme.cpp b/src/theme/firefox_theme/firefox_theme.cpp
+index 2b5c0bb14ccbeb0e08186124b828dc17565102e2..29708145dd3cb598d197b7cec07d85c3416e1553 100644
+--- a/src/theme/firefox_theme/firefox_theme.cpp
++++ b/src/theme/firefox_theme/firefox_theme.cpp
+@@ -4,6 +4,7 @@
+ #include "cli/parse.h"
+ #include "cli/schema_firefox_theme.h"
+ #include "core/inotify/inotify.h"
++#include "noctalia_install_paths.h"
+ #include "theme/firefox_theme/css.h"
+ #include "theme/firefox_theme/manifest.h"
+ #include "theme/firefox_theme/native_messaging.h"
+diff --git a/lib/meson.build b/lib/meson.build
+index 423da2b825d38c0bde28b6e9914c0445813761d3..81a626caa30575df27d74868fe741473d2077e3e 100644
+--- a/lib/meson.build
++++ b/lib/meson.build
+@@ -63,10 +63,13 @@ _noctalia_ui_system_dependencies = [
+ ]
+ 
+ # ── Compile arguments ─────────────────────────────────────────────────────────
++_noctalia_ui_install_paths = configuration_data()
++_noctalia_ui_install_paths.set_quoted('NOCTALIA_UI_INSTALL_PREFIX', get_option('prefix'))
++configure_file(output: 'noctalia_ui_install_paths.h', configuration: _noctalia_ui_install_paths)
++
+ _noctalia_ui_cpp_args = [
+   '-Wall', '-Wextra', '-Wno-missing-field-initializers', '-Wpedantic', '-Wconversion', '-Wshadow',
+   '-fno-strict-aliasing', '-fno-strict-overflow',
+-  '-DNOCTALIA_UI_INSTALL_PREFIX="' + get_option('prefix') + '"',
+   '-DNOCTALIA_UI_INSTALL_DATADIR="' + get_option('datadir') + '"',
+ ]
+ 
+diff --git a/meson.build b/meson.build
+index b8653f16917c61b676a29b0f79fface1c79227ca..bd48c7b2cc7a6c586c60ee2ab93737726fdaabbf 100644
+--- a/meson.build
++++ b/meson.build
+@@ -304,10 +304,18 @@ if pam_service == '' or pam_service.contains('/') or pam_service.contains('"') o
+   error('pam_service must be a plain PAM service name, got "@0@"'.format(pam_service))
+ endif
+ 
++# Paths under the prefix go in a header, not in compile flags: a prefix that changes
++# with every build would otherwise change every command and defeat compiler caches.
++_noctalia_install_paths = configuration_data()
++_noctalia_install_paths.set_quoted('NOCTALIA_INSTALL_PREFIX', get_option('prefix'))
++_noctalia_install_paths.set_quoted(
++  'NOCTALIA_PAM_HELPER',
++  get_option('prefix') / get_option('libexecdir') / 'noctalia' / 'noctalia-pam-helper',
++)
++configure_file(output: 'noctalia_install_paths.h', configuration: _noctalia_install_paths)
++
+ _noctalia_compile_definitions = [
+-  '-DNOCTALIA_INSTALL_PREFIX="' + get_option('prefix') + '"',
+   '-DNOCTALIA_INSTALL_DATADIR="' + get_option('datadir') + '"',
+-  '-DNOCTALIA_PAM_HELPER="' + (get_option('prefix') / get_option('libexecdir') / 'noctalia' / 'noctalia-pam-helper') + '"',
+   '-DNOCTALIA_VERSION="' + meson.project_version() + '"',
+ ] + jemalloc_cpp_args
+ 

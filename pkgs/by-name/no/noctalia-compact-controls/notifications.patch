@@ -1,0 +1,4654 @@
+diff --git a/src/shell/notification/notification_card.cpp b/src/shell/notification/notification_card.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e56f911c26eb879d358c6397ee1edff4caf0b936
+--- /dev/null
++++ b/src/shell/notification/notification_card.cpp
+@@ -0,0 +1,684 @@
++#include "shell/notification/notification_card.h"
++
++#include "config/config_service.h"
++#include "core/input/keybind_matcher.h"
++#include "i18n/i18n.h"
++#include "net/uri.h"
++#include "notification/notification_display_name.h"
++#include "render/core/renderer.h"
++#include "render/core/texture_manager.h"
++#include "render/scene/input_dispatcher.h"
++#include "render/scene/rect_node.h"
++#include "system/icon_resolver.h"
++#include "time/time_format.h"
++#include "ui/builders.h"
++#include "ui/controls/box.h"
++#include "ui/controls/glyph.h"
++#include "ui/controls/image.h"
++#include "ui/controls/label.h"
++#include "ui/glass.h"
++#include "ui/kit.h"
++#include "ui/style.h"
++#include "util/string_utils.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <numbers>
++#include <unistd.h>
++
++namespace notification_card {
++
++  namespace {
++
++    constexpr std::string_view kGlyphIconPrefix = "noctalia-glyph:";
++    constexpr float kAppBadgeSize = design::pt(16);
++    constexpr float kAppBadgeOverhang = design::space::xxs;
++    constexpr float kCountBadgeSize = design::pt(14);
++    constexpr float kPreviewMaxHeight = design::pt(120);
++    constexpr float kCornerButtonSize = design::pt(20);
++    // An app icon leaves a margin around its tile; a symbol's tile keeps the same one.
++    constexpr float kIconTileShare = 0.86F;
++    // The rim the compositor gives the ends of banner glass.
++    constexpr float kGlassRim = 0.17F;
++
++    template <typename Card> void paintBannerGlass(Card& card, const ConfigService* config, float scale) {
++      ui::glass::apply(card, ui::glass::Role::Banner);
++      card.setRadius(Style::scaledRadius(design::radius::banner, scale));
++      if (!ui::glass::active() && config != nullptr) {
++        const auto& notification = config->config().notification;
++        card.setFill(scaleAlpha(ui::glass::spec(ui::glass::Role::Banner).fill, notification.backgroundOpacity));
++        card.setBorder(
++            notification.borderColor, notification.border ? std::max(0.0F, notification.borderWidth) * scale : 0.0F
++        );
++      }
++    }
++
++    // Top left of the corner button: it is centred on the middle of the card's corner arc.
++    float cornerButtonOrigin(float scale) {
++      const float radius = Style::scaledRadius(design::radius::banner, scale);
++      return radius * (1.0F - std::numbers::sqrt2_v<float> * 0.5F) - kCornerButtonSize * scale * 0.5F;
++    }
++
++  } // namespace
++
++  float bannerScale(const ConfigService* config) {
++    if (config == nullptr) {
++      return 1.0F;
++    }
++    return std::max(0.1F, config->config().accessibility.uiScale * config->config().notification.scale);
++  }
++
++  float bannerWidth(const ConfigService* config) {
++    const auto width = config != nullptr ? config->config().notification.width : NotificationConfig::kDefaultWidth;
++    return static_cast<float>(width) * bannerScale(config);
++  }
++
++  std::string groupKey(const Notification& notification, const ConfigService* config) {
++    if (config == nullptr || config->config().notification.groupByApp) {
++      if (std::string name = StringUtils::trim(notificationDisplayAppName(notification)); !name.empty()) {
++        return name;
++      }
++    }
++    return "id:" + std::to_string(notification.id);
++  }
++
++  void paintCard(Box& card, const ConfigService* config, float scale) { paintBannerGlass(card, config, scale); }
++  void paintCard(Flex& card, const ConfigService* config, float scale) { paintBannerGlass(card, config, scale); }
++
++  float textWidth(float cardWidth, float scale) noexcept {
++    return std::max(0.0F, cardWidth - (kPadding * 2.0F + kArtworkSize + kArtworkGap) * scale);
++  }
++
++  std::string arrivalTime(const std::optional<WallTimePoint>& wallClock, const std::optional<TimePoint>& monotonic) {
++    using std::chrono::seconds;
++    constexpr seconds kNowWindow{60};
++    if (wallClock.has_value()) {
++      if (WallClock::now() - *wallClock >= kNowWindow) {
++        return formatTimeAgo(*wallClock);
++      }
++    } else if (monotonic.has_value() && Clock::now() - *monotonic >= kNowWindow) {
++      return formatElapsedSince(*monotonic);
++    }
++    return i18n::tr("notifications.time.now");
++  }
++
++  std::string glyphIconName(const std::optional<std::string>& icon) {
++    if (!icon.has_value() || !icon->starts_with(kGlyphIconPrefix)) {
++      return {};
++    }
++    return icon->substr(kGlyphIconPrefix.size());
++  }
++
++  bool isSenderPicture(const std::optional<std::string>& icon, bool iconIsAppIcon) {
++    if (iconIsAppIcon || !icon.has_value()) {
++      return false;
++    }
++    return icon->starts_with('/') || icon->starts_with("file:") || uri::isRemoteUrl(*icon);
++  }
++
++  std::string localIconPath(std::string_view value, IconResolver& resolver, int targetSize) {
++    if (value.empty() || value.starts_with(kGlyphIconPrefix) || uri::isRemoteUrl(value)) {
++      return {};
++    }
++    const std::string path = uri::normalizeFileUrl(value);
++    if (path.empty()) {
++      return {};
++    }
++    if (path.front() == '/') {
++      return access(path.c_str(), R_OK) == 0 ? path : std::string{};
++    }
++    return resolver.resolve(path, targetSize);
++  }
++
++  std::string appIconPath(
++      const std::optional<std::string>& icon, bool iconIsAppIcon, const std::optional<std::string>& desktopEntry,
++      std::string_view appName, IconResolver& resolver, int targetSize
++  ) {
++    const auto fromEntry = [&](std::string_view key) -> std::string {
++      const auto entry = findNotificationDesktopEntry(key);
++      if (!entry.has_value() || entry->icon.empty()) {
++        return {};
++      }
++      return localIconPath(entry->icon, resolver, targetSize);
++    };
++    if (desktopEntry.has_value()) {
++      if (auto path = fromEntry(*desktopEntry); !path.empty()) {
++        return path;
++      }
++    }
++    if (auto path = fromEntry(appName); !path.empty()) {
++      return path;
++    }
++    // Without a desktop entry only a named icon can be the application's: a file may be the picture itself.
++    return icon.has_value() && !isSenderPicture(icon, iconIsAppIcon) ? localIconPath(*icon, resolver, targetSize)
++                                                                     : std::string{};
++  }
++
++  CornerButton::CornerButton(float scale, std::function<void()> onPress) : m_scale(scale) {
++    const float side = kCornerButtonSize * scale;
++    const auto face = [&](std::unique_ptr<Node> content, float padding) {
++      auto body = ui::row({
++          .align = FlexAlign::Center,
++          .justify = FlexJustify::Center,
++          .paddingH = padding,
++          .radius = side * 0.5F,
++          .minWidth = side,
++          .minHeight = side,
++          .visible = false,
++      });
++      body->addChild(std::move(content));
++      return static_cast<Flex*>(addChild(std::move(body)));
++    };
++    m_disc = face(
++        ui::glyph({
++            .glyph = "close",
++            .glyphSize = side * design::size::badgeIconShare,
++            .color = ui::kit::label(),
++        }),
++        0.0F
++    );
++    m_capsule = face(
++        ui::label({
++            .text = i18n::tr("control-center.notifications.clear-all-short"),
++            .fontSize = design::type::subheadline * scale,
++            .color = ui::kit::label(),
++            .maxLines = 1,
++        }),
++        design::space::s * scale
++    );
++
++    setZIndex(1);
++    const float origin = cornerButtonOrigin(scale);
++    setPosition(origin, origin);
++    setSize(side, side);
++    setVisible(false);
++    setFocusable(true);
++    setOnClick([onPress](const PointerData&) { onPress(); });
++    setOnKeyDown([onPress](const KeyData& key) {
++      if (key.pressed && KeybindMatcher::matches(KeybindAction::Validate, key.sym, key.modifiers)) {
++        onPress();
++      }
++    });
++    setOnPress([this](const PointerData&) { applyState(); });
++    setOnEnter([this](const PointerData&) {
++      applyState();
++      if (m_onEnter) {
++        m_onEnter();
++      }
++    });
++    setOnLeave([this] {
++      applyState();
++      if (m_onLeave) {
++        m_onLeave();
++      }
++    });
++    setOnFocusGain([this] { applyState(); });
++    setOnFocusLoss([this] { applyState(); });
++  }
++
++  void CornerButton::setOnHover(std::function<void()> enter, std::function<void()> leave) {
++    m_onEnter = std::move(enter);
++    m_onLeave = std::move(leave);
++  }
++
++  float CornerButton::overhang(float scale) { return std::max(0.0F, std::ceil(-cornerButtonOrigin(scale))); }
++
++  void CornerButton::bind(Renderer& renderer, bool stack) {
++    m_stack = stack;
++    m_disc->layout(renderer);
++    m_capsule->layout(renderer);
++    applyState();
++  }
++
++  void CornerButton::applyState() {
++    const bool ring = focused() && InputDispatcher::keyboardModality();
++    const bool wide = m_stack && (hovered() || ring);
++    const auto palette = ui::kit::floatingButtonPalette();
++    m_disc->setVisible(!wide);
++    m_capsule->setVisible(wide);
++    for (Flex* face : {m_disc, m_capsule}) {
++      face->setFill(hovered() ? palette.hover.bg : palette.normal.bg);
++      if (ring) {
++        face->setBorder(focusRingColorSpec(), Style::focusRingWidth);
++      } else {
++        face->clearBorder();
++      }
++    }
++    // The area follows its face, so the pointer can move along the wider one.
++    const Flex* face = wide ? m_capsule : m_disc;
++    setFrameSize(face->width(), face->height());
++  }
++
++  StackEdge::StackEdge(float scale) : m_scale(scale) {
++    // It reaches up behind the front card, and would take the pointer from it.
++    setHitTestVisible(false);
++    m_card = static_cast<RectNode*>(addChild(std::make_unique<RectNode>()));
++    m_rimClip = addChild(ui::node({}));
++    m_rimClip->setClipChildren(true);
++    m_rim = static_cast<Box*>(m_rimClip->addChild(ui::box({})));
++  }
++
++  void StackEdge::setCardWidth(float width) {
++    const float peek = kStackPeek * m_scale;
++    const float inset = kStackInset * m_scale;
++    const float edgeWidth = std::max(0.0F, width - inset * 2.0F);
++    const float radius = Style::scaledRadius(design::radius::banner, m_scale);
++    // Both cards as far as their lower corners reach.
++    const float cardHeight = design::radius::banner * m_scale * 2.0F;
++    const auto glass = ui::glass::spec(ui::glass::Role::Banner);
++    setSize(edgeWidth, peek);
++
++    m_card->setPosition(0.0F, peek - cardHeight);
++    m_card->setSize(edgeWidth, cardHeight);
++    m_card->setStyle(
++        RoundedRectStyle{
++            .fill = resolveColorSpec(glass.fill),
++            .fillMode = FillMode::Solid,
++            .radius = radius,
++            .softness = 0.0F,
++            // The exclusion belongs to shadows, which also leave out the shape that casts them: far away here.
++            .outerShadow = true,
++            .shadowCutoutOffsetX = width * 2.0F,
++            .shadowExclusion = true,
++            .shadowExclusionOffsetX = inset,
++            .shadowExclusionOffsetY = peek,
++            .shadowExclusionWidth = width,
++            .shadowExclusionHeight = cardHeight,
++            .shadowExclusionRadius = radius,
++        }
++    );
++
++    // From where the two outlines cross.
++    const float reach = std::hypot(inset, peek) * 0.5F;
++    const float along = std::sqrt(std::max(0.0F, radius * radius - reach * reach));
++    const float crossing = std::max(0.0F, radius - inset * 0.5F - along * peek / (reach * 2.0F));
++    m_rimClip->setPosition(crossing, -radius);
++    m_rimClip->setSize(std::max(0.0F, edgeWidth - crossing * 2.0F), radius);
++    m_rim->setPosition(-inset - crossing, radius - cardHeight);
++    m_rim->setSize(width, cardHeight);
++    m_rim->setRadius(radius);
++    m_rim->setBorder(
++        ui::glass::active() ? fixedColorSpec(rgba(1.0F, 1.0F, 1.0F, kGlassRim)) : glass.edge, Style::borderWidth
++    );
++  }
++
++  Artwork::Artwork(float scale) : m_scale(scale) {
++    const float side = kArtworkSize * scale;
++    const float badge = kAppBadgeSize * scale;
++    setSize(side, side);
++
++    m_symbol = static_cast<Flex*>(addChild(
++        ui::kit::iconBadge({
++            .glyph = "bell",
++            .size = kArtworkSize * kIconTileShare,
++            .shape = ui::kit::BadgeShape::Squircle,
++            .scale = scale,
++            .outGlyph = &m_symbolGlyph,
++        })
++    ));
++    const float symbolOrigin = side * (1.0F - kIconTileShare) * 0.5F;
++    m_symbol->setPosition(symbolOrigin, symbolOrigin);
++    m_symbol->setVisible(false);
++
++    m_picture = static_cast<Image*>(addChild(
++        ui::image({
++            .fit = ImageFit::Cover,
++            .width = side,
++            .height = side,
++            .visible = false,
++        })
++    ));
++    m_appBadge = static_cast<Image*>(addChild(
++        ui::image({
++            .fit = ImageFit::Contain,
++            .width = badge,
++            .height = badge,
++            .visible = false,
++        })
++    ));
++    const float badgeOrigin = side - badge + kAppBadgeOverhang * scale;
++    m_appBadge->setPosition(badgeOrigin, badgeOrigin);
++
++    const float count = kCountBadgeSize * scale;
++    m_count = static_cast<Flex*>(addChild(
++        ui::row(
++            {
++                .align = FlexAlign::Center,
++                .justify = FlexJustify::Center,
++                .paddingH = design::space::xs * scale,
++                .fill = ui::kit::floatingButtonPalette().normal.bg,
++                .radius = count * 0.5F,
++                .minWidth = count,
++                .minHeight = count,
++                .visible = false,
++            },
++            ui::label({
++                .out = &m_countLabel,
++                .fontSize = design::type::footnote * scale,
++                .fontWeight = FontWeight::SemiBold,
++                .color = ui::kit::label(),
++                .maxLines = 1,
++            })
++        )
++    ));
++
++    m_picture->setAsyncReadyCallback([this] {
++      if (m_picture->loadState() == ImageLoadState::Failed && m_picture->visible()) {
++        m_picture->setVisible(false);
++        m_appBadge->setVisible(false);
++        m_symbol->setVisible(true);
++      }
++      if (m_onChange) {
++        m_onChange();
++      }
++    });
++    m_appBadge->setAsyncReadyCallback([this] {
++      if (m_appBadge->loadState() == ImageLoadState::Failed) {
++        m_appBadge->setVisible(false);
++      }
++      if (m_onChange) {
++        m_onChange();
++      }
++    });
++  }
++
++  void Artwork::showSymbol(Renderer& renderer, const std::string& glyph) {
++    m_symbolGlyph->setGlyph(glyph);
++    m_symbol->layout(renderer);
++    m_symbol->setVisible(true);
++    m_picture->setVisible(false);
++    m_appBadge->setVisible(false);
++  }
++
++  bool Artwork::showFile(Renderer& renderer, const std::string& path) {
++    if (path.empty()) {
++      return false;
++    }
++    if (m_rawShown) {
++      m_picture->clear(renderer);
++      m_rawShown = false;
++    }
++    m_picture->setSourceFile(renderer, path, {.targetSize = static_cast<int>(std::round(kArtworkSize * m_scale))});
++    // A loading picture stays; the ready callback swaps in the symbol if it fails.
++    return m_picture->loadState() != ImageLoadState::Failed;
++  }
++
++  void Artwork::bind(Renderer& renderer, const ArtworkSource& source) {
++    if (!source.glyph.empty()) {
++      showSymbol(renderer, source.glyph);
++      return;
++    }
++
++    // The fallback stays laid out so a failed decode can reveal it at once.
++    showSymbol(renderer, "bell");
++
++    bool shown = false;
++    bool sender = false;
++    if (const auto* image = source.image;
++        image != nullptr && image->width > 0 && image->height > 0 && !image->data.empty()) {
++      const bool valid = image->bitsPerSample == 8
++          && ((image->channels == 4 && image->hasAlpha) || (image->channels == 3 && !image->hasAlpha));
++      shown = m_rawShown && m_imageKey == source.imageKey && m_picture->hasImage();
++      if (!shown && valid) {
++        const PixmapFormat format = image->channels == 3 ? PixmapFormat::RGB : PixmapFormat::RGBA;
++        m_picture->setAppIconColorization(std::nullopt);
++        shown = m_picture->setSourceRaw(
++            renderer, image->data.data(), image->data.size(), image->width, image->height, image->rowStride, format,
++            true
++        );
++        m_rawShown = shown;
++        m_imageKey = source.imageKey;
++      }
++      sender = shown;
++    }
++    if (!shown && !source.iconPath.empty()) {
++      sender = source.iconIsSenderPicture;
++      m_picture->setAppIconColorization(sender ? std::nullopt : source.appIconTint);
++      shown = showFile(renderer, source.iconPath);
++    }
++    if (!shown) {
++      sender = false;
++      m_picture->setAppIconColorization(source.appIconTint);
++      shown = showFile(renderer, source.appIconPath);
++    }
++    if (!shown) {
++      return;
++    }
++
++    const float side = kArtworkSize * m_scale;
++    m_picture->setRadius(sender ? side * 0.5F : Style::scaledRadius(design::radius::row, m_scale));
++    m_picture->setVisible(true);
++    m_symbol->setVisible(false);
++
++    if (sender && !source.appIconPath.empty()) {
++      m_appBadge->setAppIconColorization(source.appIconTint);
++      m_appBadge->setSourceFile(
++          renderer, source.appIconPath, {.targetSize = static_cast<int>(std::round(kAppBadgeSize * m_scale))}
++      );
++      m_appBadge->setVisible(m_appBadge->loadState() != ImageLoadState::Failed);
++    }
++  }
++
++  void Artwork::setCount(Renderer& renderer, std::size_t count) {
++    m_count->setVisible(count > 1);
++    if (count <= 1) {
++      return;
++    }
++    m_countLabel->setText(std::to_string(count));
++    m_count->setSize(0.0F, 0.0F);
++    m_count->layout(renderer);
++    const float overhang = kCountBadgeSize * m_scale * 0.25F;
++    m_count->setPosition(std::round(kArtworkSize * m_scale - m_count->width() + overhang), std::round(-overhang));
++  }
++
++  TitleRow::TitleRow(float scale) : m_scale(scale) {
++    setDirection(FlexDirection::Horizontal);
++    setAlign(FlexAlign::Center);
++    setJustify(FlexJustify::SpaceBetween);
++    setGap(design::space::s * scale);
++    // Swapping the time for the button must not move the lines below, and every card is alike.
++    setMinHeight(design::size::closeButton * scale);
++
++    m_title = static_cast<Label*>(addChild(
++        ui::label({
++            .fontSize = design::type::body * scale,
++            .fontWeight = FontWeight::SemiBold,
++            .color = ui::kit::label(),
++            .maxLines = 1,
++            .ellipsize = TextEllipsize::End,
++        })
++    ));
++    m_trailing = static_cast<Flex*>(addChild(
++        ui::row(
++            {.align = FlexAlign::Center, .justify = FlexJustify::End},
++            ui::label({
++                .out = &m_time,
++                .fontSize = design::type::subheadline * scale,
++                .color = ui::kit::secondaryLabel(),
++                .maxLines = 1,
++            })
++        )
++    ));
++  }
++
++  void TitleRow::bind(Renderer& renderer, std::string_view title, std::string_view time, float width, int maxLines) {
++    m_time->setText(time);
++    m_time->measure(renderer);
++    float reserve = std::ceil(m_time->width());
++    if (m_accessory != nullptr) {
++      reserve = std::max(reserve, design::size::closeButton * m_scale);
++    }
++    m_trailing->setMinWidth(reserve);
++    setMinWidth(width);
++    m_title->setText(title);
++    m_title->setMaxWidth(std::max(0.0F, width - reserve - gap()));
++    setMaxLines(maxLines);
++  }
++
++  void TitleRow::setMaxLines(int maxLines) {
++    setAlign(maxLines > 1 ? FlexAlign::Start : FlexAlign::Center);
++    m_title->setMaxLines(maxLines);
++  }
++
++  void TitleRow::setAccessory(std::unique_ptr<Button> accessory) {
++    accessory->setVisible(false);
++    accessory->setParticipatesInLayout(false);
++    m_accessory = static_cast<Button*>(m_trailing->addChild(std::move(accessory)));
++  }
++
++  void TitleRow::showAccessory(bool show) {
++    if (m_accessory == nullptr) {
++      return;
++    }
++    m_accessory->setVisible(show);
++    m_accessory->setParticipatesInLayout(show);
++    m_time->setVisible(!show);
++    m_time->setParticipatesInLayout(!show);
++  }
++
++  std::string limitBody(Renderer& renderer, std::string_view body, float textWidth, int maxLines, float scale) {
++    if (!body.contains('\n')) {
++      return std::string(body);
++    }
++    const auto fits = [&](std::string_view text) {
++      const auto metrics =
++          renderer.measureText(text, design::type::body * scale, {FontWeight::Normal}, textWidth, kExpandedMaxLines);
++      return metrics.lineCount <= maxLines;
++    };
++    bool truncated = false;
++    const std::string head = StringUtils::truncateByLines(body, maxLines, &truncated);
++    if (!truncated && fits(head)) {
++      return head;
++    }
++    const auto cut = [&](std::size_t bytes) {
++      std::string text = StringUtils::truncateUtf8(head, bytes);
++      text.erase(text.find_last_not_of(" \t\r\n") + 1);
++      return text + "\u2026";
++    };
++    // The longest beginning that still has room for the ellipsis.
++    std::size_t low = 0;
++    std::size_t high = head.size();
++    while (low < high) {
++      const std::size_t middle = low + (high - low + 1) / 2;
++      if (fits(cut(middle))) {
++        low = middle;
++      } else {
++        high = middle - 1;
++      }
++    }
++    return cut(low);
++  }
++
++  bool canExpand(
++      Renderer& renderer, std::string_view title, std::string_view body, std::string_view time, float textWidth,
++      float scale
++  ) {
++    const auto exceedsLines = [&](std::string_view text, FontWeight weight, float width, int lines) {
++      const auto height = [&](int limit) {
++        const auto bounds = renderer.measureText(text, design::type::body * scale, {weight}, width, limit);
++        return std::max(0.0F, bounds.bottom - bounds.top);
++      };
++      return !text.empty() && height(kExpandedMaxLines) > height(lines) + 0.5F;
++    };
++    const float timeWidth = renderer.measureText(time, design::type::subheadline * scale).width;
++    return limitBody(renderer, body, textWidth, kBodyMaxLines, scale) != body
++        || exceedsLines(
++               title, FontWeight::SemiBold, std::max(0.0F, textWidth - timeWidth - design::space::s * scale), 1
++        )
++        || exceedsLines(body, FontWeight::Normal, textWidth, kBodyMaxLines);
++  }
++
++  std::unique_ptr<Button> expandButton(float scale) {
++    const float side = design::size::closeButton * scale;
++    auto button = ui::button({
++        .glyphSize = design::size::iconSmall * scale,
++        .variant = ButtonVariant::Ghost,
++        .minWidth = side,
++        .minHeight = side,
++        .padding = 0.0F,
++        .radius = side * 0.5F,
++    });
++    showExpanded(*button, false);
++    return button;
++  }
++
++  void showExpanded(Button& button, bool expanded) {
++    button.setGlyph(expanded ? "chevron-up" : "chevron-down");
++    button.setTooltip(
++        i18n::tr(expanded ? "control-center.notifications.collapse" : "control-center.notifications.expand")
++    );
++  }
++
++  std::unique_ptr<Button> capsuleButton(std::string_view text, float scale) {
++    const float height = design::size::controlRegular * scale;
++    return ui::button({
++        .text = std::string(text),
++        .fontSize = design::type::callout * scale,
++        .variant = ButtonVariant::Default,
++        .minHeight = height,
++        .paddingV = design::space::xxs * scale,
++        .paddingH = design::space::m * scale,
++        .radius = height * 0.5F,
++    });
++  }
++
++  std::unique_ptr<Button> actionButton(std::string_view key, std::string_view label, bool icon, float scale) {
++    if (!icon) {
++      return capsuleButton(label, scale);
++    }
++    const float side = design::size::controlRegular * scale;
++    auto button = ui::button({
++        .glyph = std::string(key),
++        .glyphSize = design::size::iconSmall * scale,
++        .variant = ButtonVariant::Default,
++        .minWidth = side,
++        .minHeight = side,
++        .padding = 0.0F,
++        .radius = side * 0.5F,
++    });
++    button->setTooltip(label);
++    return button;
++  }
++
++  std::unique_ptr<Flex>
++  previewRow(Renderer& renderer, const NotificationPreview& preview, float width, float scale, bool load) {
++    float imageWidth = 0.0F;
++    float imageHeight = 0.0F;
++    if (preview.width > 0 && preview.height > 0 && width > 0.0F) {
++      const float aspect = static_cast<float>(preview.width) / static_cast<float>(preview.height);
++      imageHeight = std::min(width / aspect, kPreviewMaxHeight * scale);
++      imageWidth = std::round(imageHeight * aspect);
++      imageHeight = std::round(imageHeight);
++    }
++    auto row = ui::row({
++        .align = FlexAlign::Start,
++        .paddingV = design::space::xs * scale,
++        .width = width,
++    });
++    auto image = ui::image({
++        .fit = ImageFit::Cover,
++        .radius = Style::scaledRadius(design::radius::row, scale),
++        .width = imageWidth,
++        .height = imageHeight,
++    });
++    if (load) {
++      image->setSourceFile(
++          renderer, preview.path, {.targetSize = static_cast<int>(std::ceil(std::max(imageWidth, imageHeight)))}
++      );
++    }
++    row->addChild(std::move(image));
++    return row;
++  }
++
++  std::unique_ptr<Flex> actionRow(float width, float scale) {
++    return ui::row({
++        .align = FlexAlign::Center,
++        .justify = FlexJustify::End,
++        .wrap = true,
++        .gap = design::space::xs * scale,
++        .width = width,
++    });
++  }
++
++} // namespace notification_card
+diff --git a/src/shell/notification/notification_card.h b/src/shell/notification/notification_card.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4140cbc5052d0bc297ec48cf7f165c54fc893efd
+--- /dev/null
++++ b/src/shell/notification/notification_card.h
+@@ -0,0 +1,203 @@
++#pragma once
++
++#include "notification/notification.h"
++#include "render/scene/input_area.h"
++#include "render/scene/node.h"
++#include "ui/controls/button.h"
++#include "ui/controls/flex.h"
++#include "ui/design.h"
++#include "ui/palette.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++
++class Box;
++class ConfigService;
++class Glyph;
++class IconResolver;
++class Image;
++class Label;
++class RectNode;
++class Renderer;
++
++// The anatomy shared by notification banners and Notification Center cards: the
++// artwork, the title line with its arrival time, and the capsule buttons.
++namespace notification_card {
++
++  inline constexpr float kPadding = design::space::m;
++  inline constexpr float kArtworkGap = design::space::m;
++  inline constexpr float kArtworkSize = design::size::appIcon;
++  inline constexpr int kBodyMaxLines = 3;
++  inline constexpr int kExpandedMaxLines = 500;
++  // The edge of the card behind a stack: how far it drops below the front card and how much
++  // narrower it is on each side.
++  inline constexpr float kStackPeek = design::space::s;
++  inline constexpr float kStackInset = design::space::m;
++
++  // Banners and the cards of Notification Center share one width and scale, so they line up.
++  [[nodiscard]] float bannerScale(const ConfigService* config);
++  [[nodiscard]] float bannerWidth(const ConfigService* config);
++
++  // Notifications with the same key stack: those of one application.
++  [[nodiscard]] std::string groupKey(const Notification& notification, const ConfigService* config);
++
++  // The glass of a banner or card.
++  void paintCard(Box& card, const ConfigService* config, float scale);
++  void paintCard(Flex& card, const ConfigService* config, float scale);
++
++  // Width left for the text column of a card.
++  [[nodiscard]] float textWidth(float cardWidth, float scale) noexcept;
++
++  // "now" for the first minute, then the relative time.
++  [[nodiscard]] std::string
++  arrivalTime(const std::optional<WallTimePoint>& wallClock, const std::optional<TimePoint>& monotonic);
++
++  // Name of the glyph an internal notification uses instead of an icon; empty otherwise.
++  [[nodiscard]] std::string glyphIconName(const std::optional<std::string>& icon);
++
++  // Whether the icon is a picture sent with the notification (an avatar, a
++  // thumbnail) rather than the application's own icon.
++  [[nodiscard]] bool isSenderPicture(const std::optional<std::string>& icon, bool iconIsAppIcon);
++
++  // A readable file for a local path, file URL or theme icon name; empty otherwise.
++  [[nodiscard]] std::string localIconPath(std::string_view value, IconResolver& resolver, int targetSize);
++
++  // The sending application's icon: from its desktop entry, or a theme icon named by
++  // the notification. Never a picture the notification carries.
++  [[nodiscard]] std::string appIconPath(
++      const std::optional<std::string>& icon, bool iconIsAppIcon, const std::optional<std::string>& desktopEntry,
++      std::string_view appName, IconResolver& resolver, int targetSize
++  );
++
++  struct ArtworkSource {
++    std::string glyph;
++    const NotificationImageData* image = nullptr; // sender picture sent as pixels
++    std::uint64_t imageKey = 0;                   // identifies `image` across rebinds
++    std::string iconPath;
++    bool iconIsSenderPicture = false;
++    std::string appIconPath; // badged on a sender picture, or the fallback for a missing icon
++    std::optional<ColorSpec> appIconTint;
++  };
++
++  // The round close button that straddles the card's top leading corner. On a stack it
++  // widens to "Clear All" under the pointer.
++  class CornerButton final : public InputArea {
++  public:
++    CornerButton(float scale, std::function<void()> onPress);
++
++    void bind(Renderer& renderer, bool stack);
++    void setOnHover(std::function<void()> enter, std::function<void()> leave);
++    // How far the button reaches out of the card, above and beside its corner.
++    [[nodiscard]] static float overhang(float scale);
++
++  private:
++    void applyState();
++
++    float m_scale = 1.0F;
++    bool m_stack = false;
++    Flex* m_disc = nullptr;
++    Flex* m_capsule = nullptr;
++    std::function<void()> m_onEnter;
++    std::function<void()> m_onLeave;
++  };
++
++  // The card behind a stack, as far as it shows past the lower edge of the front one. Glass keys
++  // must not overlap, so the front card is cut out of it; the compositor then sees one shape,
++  // and the front card's rim between the two is drawn here.
++  class StackEdge final : public Node {
++  public:
++    explicit StackEdge(float scale);
++
++    void setCardWidth(float width);
++
++  private:
++    float m_scale = 1.0F;
++    RectNode* m_card = nullptr;
++    Node* m_rimClip = nullptr;
++    Box* m_rim = nullptr;
++  };
++
++  // The 32 pt artwork: the app icon, or the round sender picture with the app icon
++  // badged on it, or a symbol on a squircle.
++  class Artwork final : public Node {
++  public:
++    explicit Artwork(float scale);
++
++    void bind(Renderer& renderer, const ArtworkSource& source);
++    // The number of notifications behind a stack; values below 2 hide the badge.
++    void setCount(Renderer& renderer, std::size_t count);
++    // Called when a picture finishes loading, so the host can redraw.
++    void setOnChange(std::function<void()> onChange) { m_onChange = std::move(onChange); }
++
++  private:
++    void showSymbol(Renderer& renderer, const std::string& glyph);
++    bool showFile(Renderer& renderer, const std::string& path);
++
++    float m_scale = 1.0F;
++    Flex* m_symbol = nullptr;
++    Glyph* m_symbolGlyph = nullptr;
++    Image* m_picture = nullptr;
++    Image* m_appBadge = nullptr;
++    Flex* m_count = nullptr;
++    Label* m_countLabel = nullptr;
++    std::uint64_t m_imageKey = 0;
++    bool m_rawShown = false;
++    std::function<void()> m_onChange;
++  };
++
++  // The semibold title and, at its right end, the arrival time. An accessory
++  // button can take the time's place.
++  class TitleRow final : public Flex {
++  public:
++    explicit TitleRow(float scale);
++
++    void bind(Renderer& renderer, std::string_view title, std::string_view time, float width, int maxLines);
++    void setMaxLines(int maxLines);
++    void setAccessory(std::unique_ptr<Button> accessory);
++    void showAccessory(bool show);
++
++  private:
++    float m_scale = 1.0F;
++    Label* m_title = nullptr;
++    Flex* m_trailing = nullptr;
++    Label* m_time = nullptr;
++    Button* m_accessory = nullptr;
++  };
++
++  // The body as far as `maxLines` lines hold it. A label limits every paragraph by itself, so a text
++  // with line breaks would grow past the limit.
++  [[nodiscard]] std::string
++  limitBody(Renderer& renderer, std::string_view body, float textWidth, int maxLines, float scale);
++
++  // Whether a card of this text has more to show than a collapsed one holds.
++  [[nodiscard]] bool canExpand(
++      Renderer& renderer, std::string_view title, std::string_view body, std::string_view time, float textWidth,
++      float scale
++  );
++
++  // The chevron that takes the place of the arrival time on a card that can expand.
++  [[nodiscard]] std::unique_ptr<Button> expandButton(float scale);
++  void showExpanded(Button& button, bool expanded);
++
++  // A compact neutral capsule, for notification actions and group controls.
++  [[nodiscard]] std::unique_ptr<Button> capsuleButton(std::string_view text, float scale);
++
++  // A capsule for one notification action. With `icon` the key names the glyph and
++  // the label becomes the tooltip.
++  [[nodiscard]] std::unique_ptr<Button>
++  actionButton(std::string_view key, std::string_view label, bool icon, float scale);
++
++  // The large picture below the body: the column's width at the picture's aspect,
++  // capped in height. Without `load` only its space is reserved.
++  [[nodiscard]] std::unique_ptr<Flex>
++  previewRow(Renderer& renderer, const NotificationPreview& preview, float width, float scale, bool load);
++
++  // A wrapping row of capsules aligned to the trailing edge.
++  [[nodiscard]] std::unique_ptr<Flex> actionRow(float width, float scale);
++
++} // namespace notification_card
+diff --git a/src/shell/notification/notification_center_panel.cpp b/src/shell/notification/notification_center_panel.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7160c5a36e12d2480da461a065cdbe39faa02000
+--- /dev/null
++++ b/src/shell/notification/notification_center_panel.cpp
+@@ -0,0 +1,1357 @@
++#include "shell/notification/notification_center_panel.h"
++
++#include "app/xdg_paths.h"
++#include "calendar/calendar_service.h"
++#include "compositors/compositor_platform.h"
++#include "config/config_service.h"
++#include "core/deferred_call.h"
++#include "core/input/keybind_matcher.h"
++#include "core/log.h"
++#include "i18n/i18n.h"
++#include "net/uri.h"
++#include "notification/notification.h"
++#include "notification/notification_display_name.h"
++#include "notification/notification_manager.h"
++#include "render/core/renderer.h"
++#include "render/scene/input_area.h"
++#include "render/scene/input_dispatcher.h"
++#include "render/scene/rect_node.h"
++#include "shell/app_icon_colorization_settings.h"
++#include "shell/calendar/calendar_view.h"
++#include "shell/notification/notification_card.h"
++#include "shell/panel/panel_manager.h"
++#include "ui/builders.h"
++#include "ui/controls/flex.h"
++#include "ui/controls/label.h"
++#include "ui/controls/scroll_view.h"
++#include "ui/controls/virtual_list_view.h"
++#include "ui/design.h"
++#include "ui/glass.h"
++#include "ui/kit.h"
++#include "ui/palette.h"
++#include "ui/scroll_into_view.h"
++#include "ui/style.h"
++#include "util/string_utils.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cstddef>
++#include <ctime>
++#include <filesystem>
++#include <functional>
++#include <linux/input-event-codes.h>
++#include <memory>
++#include <optional>
++#include <ranges>
++#include <string>
++#include <string_view>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++namespace {
++
++  constexpr Logger kLog("notification-center");
++
++  constexpr float kCardGap = design::space::s;
++  // From the last card above the heading to the first below it, and the round button in it.
++  constexpr float kHeadingRow = design::pt(44);
++  constexpr float kHeadingButton = design::pt(20);
++  // Room for the controls that overhang the leading edge of the cards.
++  constexpr float kLeadingRoom = design::space::m;
++  // The column may reach this close to the bottom of the screen.
++  constexpr float kBottomRoom = design::space::l;
++  constexpr float kUnboundedHeight = 4096.0F;
++  constexpr std::string_view kCalendarContext = "calendar";
++  constexpr std::string_view kControlCenterPanelId = "control-center";
++
++  // A heading between the cards. Loose text would need a wallpaper it can be read on, so it sits
++  // in a capsule of the same glass.
++  class DesktopLabel final : public Flex {
++  public:
++    DesktopLabel(std::string text, float fontSize, float height, float scale) {
++      setDirection(FlexDirection::Horizontal);
++      setFlexGrow(1.0F);
++      addChild(
++          ui::row(
++              {
++                  .align = FlexAlign::Center,
++                  .paddingH = design::space::m * scale,
++                  .radius = height * 0.5F,
++                  .minHeight = height,
++                  .configure = [](Flex& row) { ui::glass::apply(row, ui::glass::Role::Banner); },
++              },
++              ui::label({
++                  .out = &m_label,
++                  .text = std::move(text),
++                  .fontSize = fontSize,
++                  .fontWeight = FontWeight::SemiBold,
++                  .color = ui::kit::label(),
++                  .maxLines = 1,
++                  .ellipsize = TextEllipsize::End,
++              })
++          )
++      );
++    }
++
++    void setText(std::string_view text) { m_label->setText(text); }
++
++  private:
++    Label* m_label = nullptr;
++  };
++
++  // A capsule or disc of its own glass, for a control that floats on the desktop.
++  std::unique_ptr<Flex> glassCapsule(float height, std::unique_ptr<Button> button) {
++    button->setRadius(height * 0.5F);
++    return ui::row(
++        {
++            .align = FlexAlign::Center,
++            .radius = height * 0.5F,
++            .minWidth = height,
++            .minHeight = height,
++            .configure = [](Flex& row) { ui::glass::apply(row, ui::glass::Role::Banner); },
++        },
++        std::move(button)
++    );
++  }
++
++  std::unique_ptr<Flex> glassCloseButton(float scale, std::string_view tooltip, std::function<void()> onClick) {
++    const float side = kHeadingButton * scale;
++    return glassCapsule(
++        side,
++        ui::button({
++            .glyph = "close",
++            .glyphSize = side * design::size::badgeIconShare,
++            .customPalette = ui::kit::plainButtonPalette(),
++            .tooltip = std::string(tooltip),
++            .minWidth = side,
++            .minHeight = side,
++            .padding = 0.0F,
++            .onClick = std::move(onClick),
++        })
++    );
++  }
++
++  std::unique_ptr<Flex> glassTextButton(float scale, const std::string& text, std::function<void()> onClick) {
++    const float height = kHeadingButton * scale;
++    return glassCapsule(
++        height,
++        ui::button({
++            .text = text,
++            .fontSize = design::type::subheadline * scale,
++            .customPalette = ui::kit::plainButtonPalette(),
++            .minHeight = height,
++            .paddingV = 0.0F,
++            .paddingH = design::space::s * scale,
++            .onClick = std::move(onClick),
++        })
++    );
++  }
++
++  std::string historyActionLabel(std::string_view actionLabel) {
++    if (!StringUtils::isBlank(actionLabel)) {
++      return std::string(actionLabel);
++    }
++    return i18n::tr("notifications.actions.fallback");
++  }
++
++  bool hasDefaultAction(const std::vector<std::string>& actions) {
++    const std::size_t limit = std::min(actions.size(), kMaxNotificationActions * 2);
++    for (std::size_t i = 0; i + 1 < limit; i += 2) {
++      if (actions[i] == "default") {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  std::optional<std::filesystem::path> remoteNotificationIconCachePath(std::string_view url) {
++    return xdg_paths::cacheDir().transform([&](const auto& cacheDir) {
++      return cacheDir / "notification-icons" / (std::to_string(std::hash<std::string_view>{}(url)) + ".img");
++    });
++  }
++
++  std::string resolveHistoryIconPath(const Notification& n, IconResolver& resolver, int targetSize) {
++    if (!n.icon.has_value() || n.icon->empty()) {
++      return {};
++    }
++    if (uri::isRemoteUrl(*n.icon)) {
++      const auto cached = remoteNotificationIconCachePath(*n.icon);
++      if (!cached) {
++        return {};
++      }
++
++      std::error_code ec;
++      if (std::filesystem::exists(*cached, ec) && std::filesystem::file_size(*cached, ec) > 0) {
++        return cached->string();
++      }
++      return {};
++    }
++    return notification_card::localIconPath(*n.icon, resolver, targetSize);
++  }
++
++  std::int64_t currentRelativeTimeSlot() {
++    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()
++        / 15;
++  }
++
++  bool holdsFocus(const Node& node) {
++    if (const auto* area = dynamic_cast<const InputArea*>(&node); area != nullptr && area->focused()) {
++      return true;
++    }
++    return std::ranges::any_of(node.children(), [](const auto& child) { return holdsFocus(*child); });
++  }
++
++  struct NotificationGroup {
++    std::string groupKey;
++    std::string appName;
++    std::vector<uint32_t> entryIds;
++  };
++
++  struct RowState {
++    bool expanded = false;
++    bool revealed = false; // pointer or keyboard focus is on the card
++    bool showActions = false;
++    bool showAppName = false;
++    std::optional<ColorSpec> iconTint;
++  };
++
++  // Where the cards sit in the full width of a row.
++  struct ColumnMetrics {
++    float leading = 0.0F;
++    float trailing = 0.0F;
++
++    [[nodiscard]] float cardWidth(float rowWidth) const { return std::max(0.0F, rowWidth - leading - trailing); }
++  };
++
++  struct RowCallbacks {
++    std::function<void()> activate;
++    std::function<void()> toggleExpanded;
++    std::function<void()> dismiss;
++    std::function<void()> enter;
++    std::function<void()> leave;
++    std::function<void()> focus;
++    std::function<void()> blur;
++    std::function<void(const std::string&)> invoke;
++  };
++
++  // One list item: a card, the heading of an expanded stack, the column's heading, or the widgets.
++  class NotificationHistoryRow final : public Flex {
++  public:
++    // What the arrow keys stop at: the card, or both widgets.
++    [[nodiscard]] std::vector<InputArea*> stops() const {
++      if (m_cardArea->visible()) {
++        return {m_cardArea};
++      }
++      return m_widgets->visible() ? m_widgetAreas : std::vector<InputArea*>{};
++    }
++
++    // Rows are reused, so the focus can sit in one that shows no card any more.
++    [[nodiscard]] bool holdsCardFocus() const { return holdsFocus(*m_cardArea); }
++    [[nodiscard]] std::optional<uint32_t> cardId() const { return m_cardId; }
++    [[nodiscard]] InputArea* cardArea() const { return m_cardArea; }
++
++    NotificationHistoryRow(const ConfigService* config, ColumnMetrics metrics, float scale)
++        : m_config(config), m_metrics(metrics), m_scale(scale) {
++      setDirection(FlexDirection::Vertical);
++      setAlign(FlexAlign::Center);
++
++      m_heading = static_cast<Flex*>(addChild(
++          ui::row(
++              {.align = FlexAlign::Center, .minHeight = (kHeadingRow - kCardGap * 2.0F) * scale},
++              std::make_unique<DesktopLabel>(
++                  i18n::tr("control-center.notifications.title"), design::type::title * scale,
++                  design::size::controlLarge * scale, scale
++              )
++          )
++      ));
++      m_heading->addChild(glassCloseButton(scale, i18n::tr("control-center.notifications.clear-all-short"), [this] {
++        call(m_callbacks.dismiss);
++      }));
++
++      m_groupHeader = static_cast<Flex*>(addChild(
++          ui::row({
++              .align = FlexAlign::Center,
++              .gap = design::space::s * scale,
++              .minHeight = design::size::controlRegular * scale,
++          })
++      ));
++      m_groupTitle = static_cast<DesktopLabel*>(
++          m_groupHeader->addChild(std::make_unique<DesktopLabel>(
++              std::string{}, design::type::body * scale, design::size::controlRegular * scale, scale
++          ))
++      );
++      m_groupHeader->addChild(glassTextButton(scale, i18n::tr("control-center.notifications.show-less"), [this] {
++        call(m_callbacks.toggleExpanded);
++      }));
++      m_groupHeader->addChild(glassCloseButton(scale, i18n::tr("control-center.notifications.clear-all-short"), [this] {
++        call(m_callbacks.dismiss);
++      }));
++
++      m_widgets =
++          static_cast<Flex*>(addChild(ui::row({.align = FlexAlign::Start, .gap = design::size::widgetGap * scale})));
++
++      auto cardArea = ui::inputArea({});
++      cardArea->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}));
++      cardArea->setFocusable(true);
++      cardArea->setOnEnter([this](const InputArea::PointerData&) { call(m_callbacks.enter); });
++      // A removed card can leave another one under a still pointer without an enter.
++      cardArea->setOnMotion([this](const InputArea::PointerData&) { call(m_callbacks.enter); });
++      cardArea->setOnLeave([this] { call(m_callbacks.leave); });
++      cardArea->setOnFocusGain([this] {
++        paintFace();
++        call(m_callbacks.focus);
++      });
++      cardArea->setOnFocusLoss([this] {
++        paintFace();
++        call(m_callbacks.blur);
++      });
++      cardArea->setOnClick([this](const InputArea::PointerData& data) {
++        call(data.button == BTN_RIGHT ? m_callbacks.dismiss : m_callbacks.activate);
++      });
++      cardArea->setOnKeyDown([this](const InputArea::KeyData& key) {
++        if (key.pressed && KeybindMatcher::matches(KeybindAction::Validate, key.sym, key.modifiers)) {
++          call(m_callbacks.activate);
++        }
++      });
++      m_cardArea = static_cast<InputArea*>(addChild(std::move(cardArea)));
++
++      auto card = ui::column({
++          .align = FlexAlign::Stretch,
++      });
++      m_card = static_cast<Flex*>(m_cardArea->addChild(std::move(card)));
++
++      auto content = ui::row({
++          .align = FlexAlign::Center,
++          .gap = notification_card::kArtworkGap * scale,
++          .padding = notification_card::kPadding * scale,
++      });
++      m_artwork = static_cast<notification_card::Artwork*>(
++          content->addChild(std::make_unique<notification_card::Artwork>(scale))
++      );
++      m_artwork->setOnChange([] { PanelManager::instance().requestRedraw(); });
++
++      auto text = ui::column({.align = FlexAlign::Stretch});
++      auto title = std::make_unique<notification_card::TitleRow>(scale);
++      auto chevron = notification_card::expandButton(scale);
++      chevron->setOnClick([this] { call(m_callbacks.toggleExpanded); });
++      wireHover(*chevron);
++      m_chevron = chevron.get();
++      title->setAccessory(std::move(chevron));
++      m_title = static_cast<notification_card::TitleRow*>(text->addChild(std::move(title)));
++      text->addChild(
++          ui::label({
++              .out = &m_body,
++              .fontSize = design::type::body * scale,
++              .color = ui::kit::label(),
++          })
++      );
++      text->addChild(
++          ui::label({
++              .out = &m_footer,
++              .fontSize = design::type::footnote * scale,
++              .color = ui::kit::secondaryLabel(),
++              .maxLines = 1,
++          })
++      );
++      m_text = static_cast<Flex*>(content->addChild(std::move(text)));
++      m_content = static_cast<Flex*>(m_card->addChild(std::move(content)));
++
++      const float padding = notification_card::kPadding * scale;
++      m_tray = static_cast<Flex*>(m_card->addChild(ui::column({.align = FlexAlign::Stretch})));
++      m_tray->setPadding(0.0F, padding, padding, padding);
++
++      auto close = std::make_unique<notification_card::CornerButton>(scale, [this] { call(m_callbacks.dismiss); });
++      close->setOnHover([this] { call(m_callbacks.enter); }, [this] { call(m_callbacks.leave); });
++      m_close = static_cast<notification_card::CornerButton*>(m_cardArea->addChild(std::move(close)));
++
++      m_sliver =
++          static_cast<notification_card::StackEdge*>(addChild(std::make_unique<notification_card::StackEdge>(scale)));
++    }
++
++    // With `measureOnly` the row is sized without loading any artwork.
++    void bind(
++        Renderer& renderer, const NotificationDisplayItem& item, const NotificationHistoryEntry* entry, float rowWidth,
++        const RowState& state, IconResolver& iconResolver, RowCallbacks callbacks, bool measureOnly
++    ) {
++      m_callbacks = std::move(callbacks);
++      const float width = m_metrics.cardWidth(rowWidth);
++      setMinWidth(rowWidth);
++      setPadding(item.topInset * m_scale, m_metrics.trailing, item.bottomInset * m_scale, m_metrics.leading);
++
++      const bool isGroupHeader = item.kind == NotificationDisplayItemKind::GroupHeader;
++      const bool isStack = item.kind == NotificationDisplayItemKind::CollapsedGroup;
++      const bool isHeading = item.kind == NotificationDisplayItemKind::Heading;
++      const bool isWidgets = item.kind == NotificationDisplayItemKind::Widgets;
++      const bool isCard = item.isCard() && entry != nullptr;
++      m_cardId = isCard ? std::optional{item.notificationId} : std::nullopt;
++
++      show(m_heading, isHeading);
++      show(m_groupHeader, isGroupHeader);
++      show(m_widgets, isWidgets);
++      show(m_cardArea, isCard);
++      show(m_sliver, isCard && isStack);
++
++      if (isHeading) {
++        m_heading->setMinWidth(width);
++        return;
++      }
++      if (isGroupHeader) {
++        m_groupHeader->setMinWidth(width);
++        m_groupTitle->setText(item.appName);
++        return;
++      }
++      if (isWidgets) {
++        bindWidgets(renderer, width, measureOnly);
++        return;
++      }
++      if (entry == nullptr) {
++        return;
++      }
++
++      const Notification& n = entry->notification;
++      const float textWidth = notification_card::textWidth(width, m_scale);
++      const std::string summary = StringUtils::trimLeadingBlankLines(
++          n.summary.empty() ? i18n::tr("control-center.notifications.untitled") : n.summary
++      );
++      const std::string body = StringUtils::trimLeadingBlankLines(n.body);
++      const std::string time = notification_card::arrivalTime(n.receivedWallClock, n.receivedTime);
++
++      const bool canExpand =
++          !isStack && notification_card::canExpand(renderer, summary, body, time, textWidth, m_scale);
++      const bool expanded = canExpand && state.expanded;
++
++      m_text->setMinWidth(textWidth);
++      m_text->setMaxWidth(textWidth);
++      m_content->setMinWidth(width);
++      m_title->bind(renderer, summary, time, textWidth, expanded ? notification_card::kExpandedMaxLines : 1);
++      notification_card::showExpanded(*m_chevron, expanded);
++      m_title->showAccessory(canExpand && state.revealed);
++
++      show(m_body, !body.empty());
++      m_body->setMaxWidth(textWidth);
++      m_body->setMaxLines(expanded ? notification_card::kExpandedMaxLines : notification_card::kBodyMaxLines);
++      m_body->setText(
++          expanded ? body
++                   : notification_card::limitBody(renderer, body, textWidth, notification_card::kBodyMaxLines, m_scale)
++      );
++
++      const std::string appName = notificationDisplayAppName(n);
++      show(m_footer, state.showAppName && !appName.empty() && item.kind != NotificationDisplayItemKind::GroupChild);
++      m_footer->setMaxWidth(textWidth);
++      m_footer->setText(appName);
++
++      bindActions(renderer, n, width, state.showActions);
++      show(m_tray, m_hasActions && (state.revealed || state.expanded));
++
++      paintFace();
++      m_close->setVisible(state.revealed);
++      m_close->bind(renderer, isStack);
++
++      if (!measureOnly) {
++        bindArtwork(renderer, *entry, state, iconResolver);
++        m_artwork->setCount(renderer, isStack ? item.totalCount : 1);
++      }
++
++      m_card->setSize(width, 0.0F);
++      m_card->layout(renderer);
++      m_cardArea->setSize(width, m_card->height());
++
++      if (isStack) {
++        m_sliver->setCardWidth(width);
++      }
++    }
++
++    // The month and Up Next, rebuilt whenever the row is bound: both follow the clock.
++    void setCalendar(const CalendarSnapshot* snapshot, std::string timeFormat, std::function<void()> open) {
++      m_snapshot = snapshot;
++      m_timeFormat = std::move(timeFormat);
++      m_openCalendar = std::move(open);
++    }
++
++  private:
++    static void call(const std::function<void()>& callback) {
++      if (callback) {
++        callback();
++      }
++    }
++
++    static void show(Node* node, bool visible) {
++      node->setVisible(visible);
++      node->setParticipatesInLayout(visible);
++    }
++
++    // Moving from the card onto one of its buttons must keep the card revealed.
++    void wireHover(Button& button) {
++      button.setOnEnter([this] { call(m_callbacks.enter); });
++      button.setOnLeave([this] { call(m_callbacks.leave); });
++    }
++
++    void bindWidgets(Renderer& renderer, float width, bool measureOnly) {
++      const float side = std::floor((width - design::size::widgetGap * m_scale) * 0.5F);
++      m_widgets->setMinWidth(width);
++      m_widgets->setMinHeight(side);
++      if (measureOnly) {
++        return;
++      }
++      const auto focused = std::ranges::find_if(m_widgetAreas, &InputArea::focused);
++      const auto focusedIndex = std::distance(m_widgetAreas.begin(), focused);
++      const bool keepsFocus = focused != m_widgetAreas.end();
++      m_widgetAreas.clear();
++      while (!m_widgets->children().empty()) {
++        m_widgets->removeChild(m_widgets->children().back().get());
++      }
++      // The gap takes the rounding, so the outer edges stay flush with the cards above.
++      m_widgets->setGap(width - side * 2.0F);
++      const calendar_view::WidgetOptions options{
++          .snapshot = m_snapshot, .side = side, .scale = m_scale, .timeFormat = m_timeFormat
++      };
++      addWidget(calendar_view::monthWidget(options), side);
++      addWidget(calendar_view::upNextWidget(options), side);
++      if (keepsFocus) {
++        DeferredCall::callLater([this, focusedIndex, alive = std::weak_ptr<void>(m_alive)] {
++          if (!alive.expired()) {
++            PanelManager::instance().focusArea(m_widgetAreas[static_cast<std::size_t>(focusedIndex)]);
++          }
++        });
++      }
++      m_widgets->layout(renderer);
++    }
++
++    void paintFace() {
++      m_card->clearBorder();
++      notification_card::paintCard(*m_card, m_config, m_scale);
++      if (m_cardArea->focused() && InputDispatcher::keyboardModality()) {
++        m_card->setBorder(focusRingColorSpec(), Style::focusRingWidth);
++      }
++    }
++
++    void addWidget(std::unique_ptr<Flex> widget, float side) {
++      Flex* card = widget.get();
++      ui::glass::apply(*card, ui::glass::Role::Banner);
++      card->setRadius(Style::scaledRadius(design::radius::widget, m_scale));
++      auto area = ui::inputArea({});
++      area->setParticipatesInLayout(false);
++      area->setZIndex(1);
++      area->setSize(side, side);
++      area->setFocusable(true);
++      area->setOnClick([this](const InputArea::PointerData&) { call(m_openCalendar); });
++      area->setOnKeyDown([this](const InputArea::KeyData& key) {
++        if (key.pressed && KeybindMatcher::matches(KeybindAction::Validate, key.sym, key.modifiers)) {
++          call(m_openCalendar);
++        }
++      });
++      area->setOnFocusGain([card] {
++        if (InputDispatcher::keyboardModality()) {
++          card->setBorder(focusRingColorSpec(), Style::focusRingWidth);
++        }
++      });
++      area->setOnFocusLoss([card] {
++        card->clearBorder();
++        ui::glass::apply(*card, ui::glass::Role::Banner);
++      });
++      m_widgetAreas.push_back(area.get());
++      card->addChild(std::move(area));
++      m_widgets->addChild(std::move(widget));
++    }
++
++    void bindActions(Renderer& renderer, const Notification& n, float width, bool showActions) {
++      const float trayWidth = std::max(0.0F, width - notification_card::kPadding * m_scale * 2.0F);
++      std::vector<std::pair<std::string, std::string>> actions;
++      if (showActions) {
++        const std::size_t limit = std::min(n.actions.size(), kMaxNotificationActions * 2);
++        for (std::size_t i = 0; i + 1 < limit; i += 2) {
++          // Clicking the card invokes the default action. A reply needs the field that only a banner has.
++          if (n.actions[i].empty() || n.actions[i] == "default" || n.actions[i] == "inline-reply") {
++            continue;
++          }
++          actions.emplace_back(n.actions[i], historyActionLabel(n.actions[i + 1]));
++        }
++      }
++      m_hasActions = !actions.empty();
++
++      // Rebuild only on change, so a button under the pointer survives a rebind.
++      std::string signature = std::to_string(static_cast<int>(trayWidth));
++      signature += n.actionIcons ? "\nicons" : "";
++      for (const auto& [key, label] : actions) {
++        signature += '\n' + key + '\n' + label;
++      }
++      if (signature == m_actionSignature) {
++        return;
++      }
++      m_actionSignature = std::move(signature);
++      while (!m_tray->children().empty()) {
++        m_tray->removeChild(m_tray->children().back().get());
++      }
++      if (actions.empty()) {
++        return;
++      }
++      auto row = notification_card::actionRow(trayWidth, m_scale);
++      for (const auto& [key, label] : actions) {
++        auto button = notification_card::actionButton(key, label, n.actionIcons, m_scale);
++        button->setMaxWidth(trayWidth);
++        wireHover(*button);
++        button->setOnClick([this, key] {
++          if (m_callbacks.invoke) {
++            m_callbacks.invoke(key);
++          }
++        });
++        row->addChild(std::move(button));
++      }
++      m_tray->addChild(std::move(row));
++      m_tray->layout(renderer);
++    }
++
++    void bindArtwork(
++        Renderer& renderer, const NotificationHistoryEntry& entry, const RowState& state, IconResolver& iconResolver
++    ) {
++      const Notification& n = entry.notification;
++      const int targetSize = static_cast<int>(std::round(notification_card::kArtworkSize * m_scale));
++      notification_card::ArtworkSource source;
++      source.glyph = notification_card::glyphIconName(n.icon);
++      source.image = n.imageData.has_value() ? &*n.imageData : nullptr;
++      source.imageKey = (static_cast<std::uint64_t>(n.id) << 32U) ^ entry.eventSerial;
++      source.iconPath = resolveHistoryIconPath(n, iconResolver, targetSize);
++      source.iconIsSenderPicture = notification_card::isSenderPicture(n.icon, n.iconIsAppIcon);
++      source.appIconPath =
++          notification_card::appIconPath(n.icon, n.iconIsAppIcon, n.desktopEntry, n.appName, iconResolver, targetSize);
++      if (n.iconIsAppIcon) {
++        source.appIconTint = state.iconTint;
++      }
++      m_artwork->bind(renderer, source);
++    }
++
++    const ConfigService* m_config = nullptr;
++    ColumnMetrics m_metrics;
++    float m_scale = 1.0F;
++    RowCallbacks m_callbacks;
++    const CalendarSnapshot* m_snapshot = nullptr;
++    std::string m_timeFormat;
++    std::function<void()> m_openCalendar;
++    Flex* m_heading = nullptr;
++    Flex* m_widgets = nullptr;
++    std::vector<InputArea*> m_widgetAreas;
++    std::shared_ptr<void> m_alive = std::make_shared<int>(0);
++    Flex* m_groupHeader = nullptr;
++    DesktopLabel* m_groupTitle = nullptr;
++    InputArea* m_cardArea = nullptr;
++    std::optional<uint32_t> m_cardId;
++    Flex* m_card = nullptr;
++    Flex* m_content = nullptr;
++    notification_card::Artwork* m_artwork = nullptr;
++    Flex* m_text = nullptr;
++    notification_card::TitleRow* m_title = nullptr;
++    Button* m_chevron = nullptr;
++    Label* m_body = nullptr;
++    Label* m_footer = nullptr;
++    Flex* m_tray = nullptr;
++    std::string m_actionSignature;
++    bool m_hasActions = false;
++    notification_card::CornerButton* m_close = nullptr;
++    notification_card::StackEdge* m_sliver = nullptr;
++  };
++
++} // namespace
++
++class NotificationHistoryAdapter final : public VirtualListAdapter {
++public:
++  NotificationHistoryAdapter(NotificationCenterPanel& owner, ColumnMetrics metrics, float scale)
++      : m_owner(owner), m_metrics(metrics), m_scale(scale) {}
++
++  std::size_t itemCount() const override { return m_owner.m_filtered.size(); }
++
++  std::uint64_t itemKey(std::size_t index) const override {
++    if (index >= m_owner.m_filtered.size()) {
++      return static_cast<std::uint64_t>(index);
++    }
++    const auto& item = m_owner.m_filtered[index];
++    switch (item.kind) {
++    case NotificationDisplayItemKind::Heading:
++    case NotificationDisplayItemKind::Widgets:
++      return (3ULL << 62) | static_cast<std::uint64_t>(item.kind);
++    case NotificationDisplayItemKind::CollapsedGroup:
++      return static_cast<std::uint64_t>(item.notificationId) | (1ULL << 32);
++    case NotificationDisplayItemKind::GroupHeader:
++      return std::hash<std::string>{}(item.groupKey) | (2ULL << 62);
++    case NotificationDisplayItemKind::Single:
++    case NotificationDisplayItemKind::GroupChild:
++      break;
++    }
++    return item.notificationId;
++  }
++
++  std::uint64_t itemRevision(std::size_t index) const override {
++    if (index >= m_owner.m_filtered.size() || m_owner.m_notifications == nullptr) {
++      return 0;
++    }
++    const auto& item = m_owner.m_filtered[index];
++    std::uint64_t revision = static_cast<std::uint64_t>(Style::cornerRadiusScale() * 10000.0F) * 0xC2B2AE3D27D4EB4FULL;
++    revision ^= (static_cast<std::uint64_t>(item.totalCount) << 16U);
++    revision ^= (static_cast<std::uint64_t>(item.kind) << 48U);
++    revision ^= (static_cast<std::uint64_t>(item.topInset) << 40U);
++    if (item.kind == NotificationDisplayItemKind::Widgets) {
++      return revision
++          ^ (m_owner.m_calendarSerial * 0x9E3779B185EBCA87ULL)
++          ^ static_cast<std::uint64_t>(std::max<std::int64_t>(0, m_owner.m_lastRelativeTimeSlot));
++    }
++    const auto* entry = m_owner.m_notifications->findHistoryEntry(item.notificationId);
++    if (entry == nullptr) {
++      return revision;
++    }
++    const RowState state = stateFor(item, *entry);
++    revision ^= entry->eventSerial;
++    revision ^=
++        static_cast<std::uint64_t>(std::max<std::int64_t>(0, m_owner.m_lastRelativeTimeSlot)) * 0x9E3779B185EBCA87ULL;
++    revision ^= (static_cast<std::uint64_t>(state.expanded) << 56U)
++        | (static_cast<std::uint64_t>(state.revealed) << 57U)
++        | (static_cast<std::uint64_t>(state.showActions) << 59U)
++        | (static_cast<std::uint64_t>(state.showAppName) << 60U);
++    return revision;
++  }
++
++  float measureItem(Renderer& renderer, std::size_t index, float width) override {
++    if (index >= m_owner.m_filtered.size() || m_owner.m_notifications == nullptr) {
++      return 1.0F;
++    }
++    const auto& item = m_owner.m_filtered[index];
++    if (m_measureRow == nullptr) {
++      m_measureRow = std::make_unique<NotificationHistoryRow>(m_owner.m_config, m_metrics, m_scale);
++    }
++    const auto* entry = m_owner.m_notifications->findHistoryEntry(item.notificationId);
++    const RowState state = entry != nullptr ? stateFor(item, *entry) : RowState{};
++    m_measureRow->bind(renderer, item, entry, width, state, m_owner.m_iconResolver, {}, true);
++    LayoutConstraints constraints;
++    constraints.setExactWidth(width);
++    return m_measureRow->measure(renderer, constraints).height;
++  }
++
++  [[nodiscard]] std::unique_ptr<Node> createItem() override {
++    return std::make_unique<NotificationHistoryRow>(m_owner.m_config, m_metrics, m_scale);
++  }
++
++  void bindItem(Renderer& renderer, Node& node, std::size_t index, float width, bool /*hovered*/) override {
++    if (index >= m_owner.m_filtered.size() || m_owner.m_notifications == nullptr) {
++      return;
++    }
++    auto* row = dynamic_cast<NotificationHistoryRow*>(&node);
++    if (row == nullptr) {
++      return;
++    }
++
++    const auto& item = m_owner.m_filtered[index];
++    const auto* entry = m_owner.m_notifications->findHistoryEntry(item.notificationId);
++    const RowState state = entry != nullptr ? stateFor(item, *entry) : RowState{};
++
++    RowCallbacks callbacks;
++    NotificationCenterPanel* owner = &m_owner;
++    if (item.kind == NotificationDisplayItemKind::Heading) {
++      callbacks.dismiss = [owner] { owner->clearOlder(); };
++    } else if (item.kind == NotificationDisplayItemKind::Widgets) {
++      row->setCalendar(
++          m_owner.m_calendar != nullptr ? &m_owner.m_calendar->snapshot() : nullptr,
++          m_owner.m_config != nullptr ? m_owner.m_config->config().calendar.eventTimeFormat : "%H:%M", [] {
++            // Opening the calendar destroys this column, and with it the widget that was clicked.
++            DeferredCall::callLater([] {
++              PanelManager::instance().showPanel(
++                  std::string(kControlCenterPanelId), PanelOpenRequest{.context = kCalendarContext}
++              );
++            });
++          }
++      );
++    }
++    if (entry != nullptr) {
++      const uint32_t id = item.notificationId;
++      const bool active = entry->active;
++      const bool grouped = item.kind == NotificationDisplayItemKind::CollapsedGroup
++          || item.kind == NotificationDisplayItemKind::GroupHeader;
++      if (grouped) {
++        callbacks.toggleExpanded = [owner, key = item.groupKey] { owner->toggleGroupExpanded(key); };
++        callbacks.dismiss = [owner, key = item.groupKey] { owner->removeGroupEntries(key); };
++      } else {
++        callbacks.toggleExpanded = [owner, id] { owner->toggleNotificationExpanded(id); };
++        callbacks.dismiss = [owner, id, active] { owner->removeNotificationEntry(id, active); };
++      }
++      const bool invokesDefault = item.kind != NotificationDisplayItemKind::CollapsedGroup
++          && state.showActions
++          && hasDefaultAction(entry->notification.actions);
++      if (invokesDefault) {
++        callbacks.activate = [owner, id] { owner->invokeNotificationAction(id, "default"); };
++      } else {
++        callbacks.activate = callbacks.toggleExpanded;
++      }
++      callbacks.enter = [owner, id] { owner->hoverCard(id); };
++      callbacks.leave = [owner] { owner->releaseHoveredCard(); };
++      callbacks.focus = [owner, id] { owner->focusCard(id); };
++      callbacks.blur = [owner] { owner->syncFocusedCard(); };
++      callbacks.invoke = [owner, id](const std::string& key) { owner->invokeNotificationAction(id, key); };
++    }
++    row->bind(renderer, item, entry, width, state, m_owner.m_iconResolver, std::move(callbacks), false);
++  }
++
++private:
++  RowState stateFor(const NotificationDisplayItem& item, const NotificationHistoryEntry& entry) const {
++    const uint32_t id = entry.notification.id;
++    const bool card = item.isCard();
++    return RowState{
++        .expanded = m_owner.m_expandedIds.contains(id),
++        .revealed = card && (m_owner.m_hoveredId == id || m_owner.m_focusedId == id),
++        .showActions = entry.active || m_owner.m_notifications->hasPendingDBusClose(id),
++        .showAppName = m_owner.m_lastShowAppName,
++        .iconTint = m_owner.m_lastIconTint,
++    };
++  }
++
++  NotificationCenterPanel& m_owner;
++  ColumnMetrics m_metrics;
++  float m_scale = 1.0F;
++  std::unique_ptr<NotificationHistoryRow> m_measureRow;
++};
++
++NotificationCenterPanel::NotificationCenterPanel(
++    NotificationManager* notifications, CalendarService* calendar, CompositorPlatform* platform, ConfigService* config
++)
++    : m_notifications(notifications), m_calendar(calendar), m_config(config), m_platform(platform) {
++  m_appIconColorizeConn =
++      shellAppIconColorizationChanged().connect([] { PanelManager::instance().requestUpdateOnly(); });
++  if (m_calendar != nullptr) {
++    (void)m_calendar->addChangeCallback([this] {
++      ++m_calendarSerial;
++      if (m_list != nullptr) {
++        PanelManager::instance().refresh();
++      }
++    });
++  }
++}
++
++NotificationCenterPanel::~NotificationCenterPanel() = default;
++
++// The column covers the banners exactly, so what was on screen stays where it was.
++float NotificationCenterPanel::preferredWidth() const {
++  const float scale = notification_card::bannerScale(m_config);
++  const float trailing = m_config != nullptr ? static_cast<float>(m_config->config().notification.offsetX) : 0.0F;
++  return std::ceil(kLeadingRoom * scale + notification_card::bannerWidth(m_config) + trailing);
++}
++
++// The manager caps this to the room below the menu bar.
++float NotificationCenterPanel::preferredHeight() const { return kUnboundedHeight; }
++
++void NotificationCenterPanel::create() {
++  const float scale = notification_card::bannerScale(m_config);
++  const ColumnMetrics metrics{
++      .leading = preferredWidth()
++          - notification_card::bannerWidth(m_config)
++          - (m_config != nullptr ? static_cast<float>(m_config->config().notification.offsetX) : 0.0F),
++      .trailing = m_config != nullptr ? static_cast<float>(m_config->config().notification.offsetX) : 0.0F,
++  };
++  m_adapter = std::make_unique<NotificationHistoryAdapter>(*this, metrics, scale);
++
++  auto root = ui::node({});
++  m_root = root.get();
++
++  // Between the cards the desktop shows, and a click there closes the column as one beside it does.
++  auto backdrop = ui::inputArea({});
++  backdrop->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}));
++  backdrop->setFocusable(false);
++  backdrop->setTabStop(false);
++  backdrop->setZIndex(-1);
++  backdrop->setOnClick([](const InputArea::PointerData&) { PanelManager::instance().close(); });
++  m_backdrop = static_cast<InputArea*>(root->addChild(std::move(backdrop)));
++
++  root->addChild(
++      ui::virtualListView({
++          .out = &m_list,
++          .state = &m_scrollState,
++          .contentScale = scale,
++          .itemGap = kCardGap * scale,
++          .overscanItems = 3,
++          .adapter = m_adapter.get(),
++          .configure = [](VirtualListView& list) {
++            list.scrollView().setOverlayScrollbar(true);
++            list.scrollView().setScrollbarVisible(false);
++          },
++      })
++  );
++  setRoot(std::move(root));
++}
++
++void NotificationCenterPanel::onOpen(std::string_view /*context*/) {
++  m_scrollState = {};
++  m_seenIds.clear();
++  if (m_notifications != nullptr) {
++    for (const auto& entry : m_notifications->history()) {
++      if (entry.seen) {
++        m_seenIds.insert(entry.notification.id);
++      }
++    }
++    m_notifications->markNotificationHistorySeen();
++  }
++  m_lastSerial = 0;
++  // Arrival times and the events ahead move on while the column is open.
++  m_clockTimer.startRepeating(std::chrono::minutes{1}, [] { PanelManager::instance().refresh(); });
++}
++
++void NotificationCenterPanel::doLayout(Renderer& renderer, float width, float height) {
++  if (m_root == nullptr) {
++    return;
++  }
++  refreshDataSnapshot();
++  m_root->setSize(width, height);
++  m_backdrop->setPosition(0.0F, 0.0F);
++  m_backdrop->setSize(width, height);
++  m_list->setPosition(0.0F, 0.0F);
++  m_list->setSize(width, height);
++  m_list->layout(renderer);
++  if (m_focusedId.has_value()) {
++    syncFocusedCard();
++  }
++}
++
++float NotificationCenterPanel::measureContentHeight(Renderer& /*renderer*/, float /*contentWidth*/) {
++  const Flex* content = m_list != nullptr ? m_list->scrollView().content() : nullptr;
++  return content != nullptr ? content->height() : 0.0F;
++}
++
++void NotificationCenterPanel::scrollFocusedInputIntoView(InputArea* area) {
++  if (area == nullptr || m_list == nullptr || findEnclosingScrollView(area) != &m_list->scrollView()) {
++    return;
++  }
++  scrollNodeIntoScrollView(m_list->scrollView(), &m_scrollState, *area, design::space::l);
++  PanelManager::instance().requestLayout();
++}
++
++void NotificationCenterPanel::doUpdate(Renderer& renderer) {
++  const auto tint = m_config != nullptr
++      ? effectiveShellAppIconColorizationTint(m_config->config().shell, m_config->config().notification.colorizeIcons)
++      : std::nullopt;
++  if (tint != m_lastIconTint) {
++    m_lastIconTint = tint;
++    if (m_list != nullptr) {
++      m_list->notifyDataChanged();
++    }
++  }
++  if (refreshDataSnapshot() && m_list != nullptr) {
++    m_list->layout(renderer);
++    if (m_focusedId.has_value()) {
++      syncFocusedCard();
++    }
++  }
++}
++
++void NotificationCenterPanel::onClose() {
++  if (m_list != nullptr) {
++    m_list->setAdapter(nullptr);
++  }
++  m_clockTimer.stop();
++  m_root = nullptr;
++  m_backdrop = nullptr;
++  m_list = nullptr;
++  m_adapter.reset();
++  m_filtered.clear();
++  m_expandedIds.clear();
++  m_expandedGroupKeys.clear();
++  m_hoveredId.reset();
++  m_focusedId.reset();
++  ++m_hoverToken;
++  m_lastSerial = 0;
++  m_lastRelativeTimeSlot = -1;
++  clearReleasedRoot();
++}
++
++void NotificationCenterPanel::hoverCard(uint32_t id) {
++  ++m_hoverToken;
++  if (m_hoveredId == id) {
++    return;
++  }
++  const auto previous = std::exchange(m_hoveredId, id);
++  refreshCard(previous);
++  refreshCard(id);
++}
++
++void NotificationCenterPanel::releaseHoveredCard() {
++  // Deferred: the pointer may be moving onto a button of the same card.
++  const std::uint64_t token = ++m_hoverToken;
++  DeferredCall::callLater([this, token, alive = std::weak_ptr<void>(m_aliveGuard)] {
++    if (alive.expired() || token != m_hoverToken) {
++      return;
++    }
++    refreshCard(std::exchange(m_hoveredId, std::nullopt));
++  });
++}
++
++void NotificationCenterPanel::focusCard(uint32_t id) {
++  if (m_focusedId == id) {
++    return;
++  }
++  const auto previous = std::exchange(m_focusedId, id);
++  refreshCard(previous);
++  refreshCard(id);
++}
++
++// The list reuses its rows, so the one with the focus can come to show another card, or none. Keeps the
++// ring on the card that the keys act on.
++void NotificationCenterPanel::syncFocusedCard() {
++  // Deferred: Tab may be moving onto one of the card's own buttons, or a layout may be running.
++  DeferredCall::callLater([this, alive = std::weak_ptr<void>(m_aliveGuard)] {
++    if (alive.expired() || m_list == nullptr || m_list->scrollView().content() == nullptr) {
++      return;
++    }
++    const NotificationHistoryRow* holder = nullptr;
++    std::vector<const NotificationHistoryRow*> cards;
++    const std::function<void(const Node&, bool)> collect = [&](const Node& node, bool visible) {
++      visible = visible && node.visible();
++      if (const auto* row = dynamic_cast<const NotificationHistoryRow*>(&node); row != nullptr) {
++        if (row->holdsCardFocus()) {
++          holder = row;
++        }
++        if (visible && row->cardId().has_value()) {
++          cards.push_back(row);
++        }
++        return;
++      }
++      for (const auto& child : node.children()) {
++        collect(*child, visible);
++      }
++    };
++    collect(*m_list->scrollView().content(), true);
++    if (holder == nullptr) {
++      refreshCard(std::exchange(m_focusedId, std::nullopt));
++      return;
++    }
++    auto target = std::ranges::find(cards, m_focusedId, &NotificationHistoryRow::cardId);
++    if (target == cards.end()) {
++      target = std::ranges::find(cards, holder);
++    }
++    if (target == cards.end() && !cards.empty()) {
++      // The card is gone and a heading took its row: the nearest one below, else the last.
++      const auto top = [](const NotificationHistoryRow* row) {
++        float x = 0.0F;
++        float y = 0.0F;
++        Node::absolutePosition(row, x, y);
++        return y;
++      };
++      std::ranges::sort(cards, {}, top);
++      target = std::ranges::lower_bound(cards, top(holder), {}, top);
++      if (target == cards.end()) {
++        --target;
++      }
++    }
++    if (target == cards.end()) {
++      m_focusedId.reset();
++      return;
++    }
++    if (*target != holder) {
++      PanelManager::instance().focusArea((*target)->cardArea());
++    }
++    focusCard(*(*target)->cardId());
++  });
++}
++
++void NotificationCenterPanel::refreshCard(std::optional<uint32_t> id) {
++  if (!id.has_value() || m_list == nullptr) {
++    return;
++  }
++  if (const auto index = filteredIndexForId(*id); index.has_value()) {
++    m_list->notifyItemChanged(*index);
++    PanelManager::instance().requestLayout();
++  }
++}
++
++// The rows beside the visible ones are laid out too, so there is always one to go to.
++void NotificationCenterPanel::moveFocus(int step) {
++  if (m_list == nullptr || m_list->scrollView().content() == nullptr) {
++    return;
++  }
++  struct Stop {
++    float y = 0.0F;
++    InputArea* area = nullptr;
++  };
++  std::vector<Stop> stops;
++  const std::function<void(const Node&)> collect = [&](const Node& node) {
++    if (!node.visible()) {
++      return;
++    }
++    if (const auto* row = dynamic_cast<const NotificationHistoryRow*>(&node); row != nullptr) {
++      for (InputArea* area : row->stops()) {
++        float x = 0.0F;
++        float y = 0.0F;
++        Node::absolutePosition(area, x, y);
++        stops.push_back({.y = y, .area = area});
++      }
++      return;
++    }
++    for (const auto& child : node.children()) {
++      collect(*child);
++    }
++  };
++  collect(*m_list->scrollView().content());
++  if (stops.empty()) {
++    return;
++  }
++  std::ranges::stable_sort(stops, {}, &Stop::y);
++  const auto current = std::ranges::find_if(stops, [](const Stop& stop) { return holdsFocus(*stop.area); });
++  std::ptrdiff_t next = step > 0 ? 0 : std::ssize(stops) - 1;
++  if (current != stops.end()) {
++    next = std::clamp<std::ptrdiff_t>(std::distance(stops.begin(), current) + step, 0, std::ssize(stops) - 1);
++  }
++  PanelManager::instance().focusArea(stops[static_cast<std::size_t>(next)].area);
++}
++
++// Clears what is listed under the heading, and leaves what just arrived above it.
++void NotificationCenterPanel::clearOlder() {
++  const auto heading =
++      std::ranges::find(m_filtered, NotificationDisplayItemKind::Heading, &NotificationDisplayItem::kind);
++  if (m_notifications == nullptr || heading == m_filtered.end()) {
++    return;
++  }
++  std::unordered_set<std::string> kept;
++  for (auto it = m_filtered.begin(); it != heading; ++it) {
++    kept.insert(it->groupKey);
++  }
++  std::vector<std::pair<uint32_t, bool>> toRemove;
++  for (const auto& entry : m_notifications->history()) {
++    if (!kept.contains(groupKeyFor(entry.notification))) {
++      toRemove.emplace_back(entry.notification.id, entry.active);
++    }
++  }
++  for (const auto& [id, active] : toRemove) {
++    removeEntry(id, active);
++  }
++  invalidate();
++}
++
++bool NotificationCenterPanel::handleGlobalKey(
++    std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool /*repeat*/
++) {
++  if (!pressed || preedit) {
++    return false;
++  }
++  for (const auto& [action, step] : {std::pair{KeybindAction::Down, 1}, std::pair{KeybindAction::Up, -1}}) {
++    if (KeybindMatcher::matches(action, sym, modifiers)) {
++      moveFocus(step);
++      return true;
++    }
++  }
++  if (!KeybindMatcher::matches(KeybindAction::Delete, sym, modifiers)) {
++    return false;
++  }
++  refreshDataSnapshot();
++  if (m_filtered.empty() || m_notifications == nullptr) {
++    return false;
++  }
++  // The focused card, or else the newest one.
++  auto target = std::ranges::find_if(m_filtered, [this](const NotificationDisplayItem& item) {
++    return item.isCard() && item.notificationId == m_focusedId;
++  });
++  if (target == m_filtered.end()) {
++    target = std::ranges::find_if(m_filtered, &NotificationDisplayItem::isCard);
++  }
++  if (target == m_filtered.end()) {
++    return false;
++  }
++  if (target->kind == NotificationDisplayItemKind::CollapsedGroup) {
++    removeGroupEntries(target->groupKey);
++  } else {
++    const auto* entry = m_notifications->findHistoryEntry(target->notificationId);
++    if (entry != nullptr) {
++      removeNotificationEntry(entry->notification.id, entry->active);
++    }
++  }
++  return true;
++}
++
++std::string NotificationCenterPanel::groupKeyFor(const Notification& notification) const {
++  return notification_card::groupKey(notification, m_config);
++}
++
++void NotificationCenterPanel::removeEntry(uint32_t id, bool active) {
++  if (active) {
++    m_notifications->close(id, CloseReason::Dismissed);
++  }
++  m_notifications->removeHistoryEntry(id);
++  m_expandedIds.erase(id);
++}
++
++void NotificationCenterPanel::invalidate() {
++  m_lastSerial = 0;
++  if (m_list != nullptr) {
++    m_list->notifyDataChanged();
++  }
++  PanelManager::instance().refresh();
++}
++
++void NotificationCenterPanel::removeNotificationEntry(uint32_t id, bool wasActive) {
++  if (m_notifications == nullptr) {
++    return;
++  }
++  removeEntry(id, wasActive);
++  invalidate();
++}
++
++void NotificationCenterPanel::removeGroupEntries(const std::string& key) {
++  if (m_notifications == nullptr) {
++    return;
++  }
++
++  std::vector<std::pair<uint32_t, bool>> toRemove;
++  for (const auto& entry : m_notifications->history()) {
++    if (groupKeyFor(entry.notification) == key) {
++      toRemove.emplace_back(entry.notification.id, entry.active);
++    }
++  }
++  for (const auto& [id, wasActive] : toRemove) {
++    removeEntry(id, wasActive);
++  }
++  m_expandedGroupKeys.erase(key);
++  invalidate();
++}
++
++void NotificationCenterPanel::toggleNotificationExpanded(uint32_t id) {
++  if (m_expandedIds.contains(id)) {
++    m_expandedIds.erase(id);
++  } else {
++    m_expandedIds.insert(id);
++  }
++
++  if (m_list != nullptr) {
++    if (const auto index = filteredIndexForId(id); index.has_value()) {
++      m_list->notifyItemChanged(*index);
++    } else {
++      m_list->notifyDataChanged();
++    }
++  }
++  PanelManager::instance().refresh();
++}
++
++void NotificationCenterPanel::toggleGroupExpanded(const std::string& key) {
++  if (m_expandedGroupKeys.contains(key)) {
++    m_expandedGroupKeys.erase(key);
++  } else {
++    m_expandedGroupKeys.insert(key);
++  }
++  invalidate();
++}
++
++void NotificationCenterPanel::invokeNotificationAction(uint32_t id, const std::string& actionKey) {
++  if (m_notifications == nullptr || actionKey.empty()) {
++    return;
++  }
++  const std::string activationToken =
++      m_platform != nullptr ? m_platform->requestActivationToken(m_platform->lastPointerSurface()) : std::string{};
++  if (!m_notifications->invokeAction(id, actionKey, activationToken, true)) {
++    kLog.warn("notification history: failed to invoke action '{}' for #{}", actionKey, id);
++    return;
++  }
++
++  m_lastSerial = 0;
++  if (m_list != nullptr) {
++    if (const auto index = filteredIndexForId(id); index.has_value()) {
++      m_list->notifyItemChanged(*index);
++    } else {
++      m_list->notifyDataChanged();
++    }
++  }
++  PanelManager::instance().refresh();
++}
++
++bool NotificationCenterPanel::refreshDataSnapshot() {
++  const bool groupByApp = m_config != nullptr ? m_config->config().notification.groupByApp : true;
++  const bool showAppName = m_config != nullptr ? m_config->config().notification.showAppName : true;
++  const std::uint64_t serial = m_notifications != nullptr ? m_notifications->changeSerial() : 0;
++  const std::int64_t relativeSlot = currentRelativeTimeSlot();
++  const bool changed = serial != m_lastSerial
++      || relativeSlot != m_lastRelativeTimeSlot
++      || groupByApp != m_lastGroupByApp
++      || showAppName != m_lastShowAppName;
++  if (!changed) {
++    return false;
++  }
++
++  m_filtered.clear();
++  if (m_notifications != nullptr) {
++    std::vector<NotificationGroup> groups;
++    std::unordered_map<std::string, std::size_t> groupIndexMap;
++
++    for (const auto& historyEntry : std::views::reverse(m_notifications->history())) {
++      std::string key = groupKeyFor(historyEntry.notification);
++      auto it = groupIndexMap.find(key);
++      if (it == groupIndexMap.end()) {
++        groupIndexMap[key] = groups.size();
++        groups.push_back(
++            NotificationGroup{
++                .groupKey = key,
++                .appName = notificationDisplayAppName(historyEntry.notification),
++                .entryIds = {historyEntry.notification.id},
++            }
++        );
++      } else {
++        groups[it->second].entryIds.push_back(historyEntry.notification.id);
++      }
++    }
++
++    std::erase_if(m_expandedGroupKeys, [&](const std::string& key) {
++      auto it = groupIndexMap.find(key);
++      return it == groupIndexMap.end() || groups[it->second].entryIds.size() <= 1;
++    });
++
++    bool headed = false;
++    for (const auto& group : groups) {
++      const bool leads = &group == groups.data() && !m_seenIds.contains(group.entryIds.front());
++      if (!leads && !headed) {
++        headed = true;
++        m_filtered.push_back({.kind = NotificationDisplayItemKind::Heading});
++      }
++      if (!leads) {
++        // What was listed once stays below the heading when the card above it is closed.
++        m_seenIds.insert(group.entryIds.begin(), group.entryIds.end());
++      }
++      const auto item = [&group](NotificationDisplayItemKind kind, uint32_t id, std::size_t count) {
++        return NotificationDisplayItem{
++            .kind = kind,
++            .notificationId = id,
++            .groupKey = group.groupKey,
++            .appName = group.appName,
++            .totalCount = count
++        };
++      };
++      const std::size_t count = group.entryIds.size();
++      if (count == 1) {
++        m_filtered.push_back(item(NotificationDisplayItemKind::Single, group.entryIds.front(), 1));
++      } else if (!m_expandedGroupKeys.contains(group.groupKey)) {
++        m_filtered.push_back(item(NotificationDisplayItemKind::CollapsedGroup, group.entryIds.front(), count));
++      } else {
++        m_filtered.push_back(item(NotificationDisplayItemKind::GroupHeader, group.entryIds.front(), count));
++        for (const uint32_t id : group.entryIds) {
++          m_filtered.push_back(item(NotificationDisplayItemKind::GroupChild, id, 1));
++        }
++      }
++    }
++  }
++  m_filtered.push_back({
++      .kind = NotificationDisplayItemKind::Widgets,
++      .topInset = m_filtered.empty() ? 0.0F : design::size::widgetGap - kCardGap,
++      .bottomInset = kBottomRoom,
++  });
++  // The first card starts where a banner does.
++  m_filtered.front().topInset = m_config != nullptr
++      ? static_cast<float>(m_config->config().notification.offsetY) / notification_card::bannerScale(m_config)
++      : 0.0F;
++
++  m_lastSerial = serial;
++  m_lastRelativeTimeSlot = relativeSlot;
++  m_lastGroupByApp = groupByApp;
++  m_lastShowAppName = showAppName;
++
++  if (m_list != nullptr) {
++    m_list->notifyDataChanged();
++  }
++  return true;
++}
++
++std::optional<std::size_t> NotificationCenterPanel::filteredIndexForId(uint32_t id) const {
++  for (std::size_t i = 0; i < m_filtered.size(); ++i) {
++    if (m_filtered[i].isCard() && m_filtered[i].notificationId == id) {
++      return i;
++    }
++  }
++  return std::nullopt;
++}
+diff --git a/src/shell/notification/notification_center_panel.h b/src/shell/notification/notification_center_panel.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9928db2d8a079116933afc94aefff4d0b2ee88b8
+--- /dev/null
++++ b/src/shell/notification/notification_center_panel.h
+@@ -0,0 +1,140 @@
++#pragma once
++
++#include "core/timer_manager.h"
++#include "shell/panel/panel.h"
++#include "system/icon_resolver.h"
++#include "ui/controls/scroll_view.h"
++#include "ui/palette.h"
++#include "ui/signal.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <string>
++#include <unordered_set>
++#include <vector>
++
++class CalendarService;
++class CompositorPlatform;
++class ConfigService;
++class InputArea;
++class Node;
++class NotificationHistoryAdapter;
++class NotificationManager;
++class VirtualListView;
++struct Notification;
++
++enum class NotificationDisplayItemKind : uint8_t {
++  Single,         // single notification
++  CollapsedGroup, // stack of an app's notifications, showing the latest
++  GroupHeader,    // app name and controls above an expanded stack
++  GroupChild,     // individual message under the expanded group
++  Heading,        // "Notification Center" above the older notifications
++  Widgets,        // month and Up Next
++};
++
++struct NotificationDisplayItem {
++  NotificationDisplayItemKind kind = NotificationDisplayItemKind::Single;
++  uint32_t notificationId = 0; // 0 for the heading and the widgets
++  std::string groupKey;
++  std::string appName;
++  std::size_t totalCount = 1;
++  // Room above and below the row beside the list's gap, unscaled.
++  float topInset = 0.0F;
++  float bottomInset = 0.0F;
++
++  [[nodiscard]] bool isCard() const noexcept {
++    return kind == NotificationDisplayItemKind::Single
++        || kind == NotificationDisplayItemKind::CollapsedGroup
++        || kind == NotificationDisplayItemKind::GroupChild;
++  }
++};
++
++// Notification Center: a column of separate glass cards on the desktop, without a
++// panel behind them. It takes the place of the notification banners at the top right:
++// what just arrived, the older notifications stacked per app, then the widgets.
++class NotificationCenterPanel final : public Panel {
++public:
++  static constexpr std::string_view kPanelId = "notification-center";
++  // The context under which it is addressed as a section of Control Center.
++  static constexpr std::string_view kContext = "notifications";
++
++  NotificationCenterPanel(
++      NotificationManager* notifications, CalendarService* calendar, CompositorPlatform* platform, ConfigService* config
++  );
++  ~NotificationCenterPanel() override;
++
++  void create() override;
++  void onOpen(std::string_view context) override;
++  void onClose() override;
++  bool isContextActive(std::string_view context) const override { return context == kContext; }
++  bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool repeat) override;
++  void scrollFocusedInputIntoView(InputArea* area) override;
++
++  float preferredWidth() const override;
++  float preferredHeight() const override;
++  bool fitsContentHeight() const noexcept override { return true; }
++  bool animatesContentHeight() const noexcept override { return false; }
++  float measureContentHeight(Renderer& renderer, float contentWidth) override;
++  bool hasDecoration() const override { return false; }
++  ui::glass::Role glassRole() const noexcept override { return ui::glass::Role::Banner; }
++  std::string_view layerNamespace() const override { return "noctalia-notification-center"; }
++  std::string panelScreenPosition() const override { return "top_right"; }
++  std::optional<std::int32_t> screenGap() const override { return 0; }
++
++private:
++  friend class NotificationHistoryAdapter;
++
++  void doLayout(Renderer& renderer, float width, float height) override;
++  void doUpdate(Renderer& renderer) override;
++  void clearOlder();
++  void moveFocus(int step);
++  void removeNotificationEntry(uint32_t id, bool wasActive);
++  void removeGroupEntries(const std::string& key);
++  void toggleNotificationExpanded(uint32_t id);
++  void toggleGroupExpanded(const std::string& key);
++  void invokeNotificationAction(uint32_t id, const std::string& actionKey);
++  // Which stack a notification belongs to.
++  [[nodiscard]] std::string groupKeyFor(const Notification& notification) const;
++  void removeEntry(uint32_t id, bool active);
++  void invalidate();
++  bool refreshDataSnapshot();
++  std::optional<std::size_t> filteredIndexForId(uint32_t id) const;
++
++  // A card shows its hidden controls while the pointer or keyboard focus is on it.
++  void hoverCard(uint32_t id);
++  void releaseHoveredCard();
++  void focusCard(uint32_t id);
++  void syncFocusedCard();
++  void refreshCard(std::optional<uint32_t> id);
++
++  NotificationManager* m_notifications = nullptr;
++  CalendarService* m_calendar = nullptr;
++  ConfigService* m_config = nullptr;
++  Signal<>::ScopedConnection m_appIconColorizeConn;
++  std::optional<ColorSpec> m_lastIconTint;
++  CompositorPlatform* m_platform = nullptr;
++  bool m_lastGroupByApp = true;
++  bool m_lastShowAppName = true;
++  IconResolver m_iconResolver;
++  std::unique_ptr<NotificationHistoryAdapter> m_adapter;
++  std::vector<NotificationDisplayItem> m_filtered;
++  Node* m_root = nullptr;
++  InputArea* m_backdrop = nullptr;
++  VirtualListView* m_list = nullptr;
++  ScrollViewState m_scrollState{};
++  std::unordered_set<uint32_t> m_expandedIds;
++  std::unordered_set<std::string> m_expandedGroupKeys;
++  std::optional<uint32_t> m_hoveredId;
++  std::optional<uint32_t> m_focusedId;
++  std::uint64_t m_hoverToken = 0;
++  std::shared_ptr<void> m_aliveGuard = std::make_shared<int>(0);
++  std::uint64_t m_lastSerial = 0;
++  // What an earlier visit already showed. The latest notification that is not among them leads the column.
++  std::unordered_set<uint32_t> m_seenIds;
++  std::uint64_t m_calendarSerial = 0;
++  /// Wall-clock coarse slot so relative times (e.g. "2 min ago") refresh without churning every frame.
++  std::int64_t m_lastRelativeTimeSlot = -1;
++  Timer m_clockTimer;
++};
+diff --git a/src/shell/notification/notification_toast.cpp b/src/shell/notification/notification_toast.cpp
+index 5bfe05d589546f0b34651620779c4ae3c0318fa4..c3c6b9081976665b90e85e7556b86eed9441f8b6 100644
+--- a/src/shell/notification/notification_toast.cpp
++++ b/src/shell/notification/notification_toast.cpp
+@@ -5,6 +5,7 @@
+ #include "config/config_service.h"
+ #include "config/config_types.h"
+ #include "core/deferred_call.h"
++#include "core/input/keybind_matcher.h"
+ #include "core/log.h"
+ #include "core/ui_phase.h"
+ #include "cursor-shape-v1-client-protocol.h"
+@@ -18,11 +19,15 @@
+ #include "render/render_target.h"
+ #include "render/scene/input_area.h"
+ #include "shell/app_icon_colorization_settings.h"
++#include "shell/notification/notification_card.h"
+ #include "shell/surface/edge_inset.h"
+ #include "shell/tooltip/tooltip_manager.h"
++#include "shell/wayland/hyprland/focus_grab_service.h"
+ #include "shell/wayland/layer_surface.h"
+ #include "ui/builders.h"
+-#include "ui/controls/image.h"
++#include "ui/design.h"
++#include "ui/glass.h"
++#include "ui/kit.h"
+ #include "ui/palette.h"
+ #include "ui/style.h"
+ #include "util/string_utils.h"
+@@ -31,46 +36,32 @@
+ #include "wayland/wayland_seat.h"
+ 
+ #include <algorithm>
++#include <bit>
+ #include <cmath>
+ #include <filesystem>
+ #include <linux/input-event-codes.h>
++#include <ranges>
+ #include <unistd.h>
++#include <utility>
+ #include <vector>
+ 
+ namespace {
+ 
+   constexpr Logger kLog("notification");
+ 
+-  constexpr float kInlineReplyInputHeight = Style::controlHeightSm;
+-  constexpr float kInlineReplyGap = Style::spaceSm;
+-  constexpr float kInlineReplySendButtonSize = Style::controlHeightSm;
++  constexpr float kInlineReplyGap = design::space::s;
++  constexpr float kReplyControlHeight = design::size::controlRegular;
+ 
+-  constexpr float kGap = Style::spaceSm;
+-  constexpr float kPaddingX = Style::spaceMd;
+-  constexpr float kPaddingTop = 0.0F;
+-  constexpr float kPaddingBottom = Style::spaceMd;
++  constexpr float kGap = design::space::s;
++  constexpr float kPaddingX = design::space::m;
++  constexpr float kPaddingBottom = design::space::m;
+   constexpr int kFallbackVisibleCards = 5;
+   constexpr float kQueuedY = -1.0F;
+-  constexpr float kCardInnerPad = Style::spaceMd;
+-  constexpr float kCloseButtonSize = 20.0F;
+-  constexpr float kCloseGlyphSize = 12.0F;
+-  constexpr float kNotificationIconSize = 45.0F;
+-  constexpr float kNotificationIconSizeCompact = 38.0F;
+-  constexpr float kNotificationIconGlyphSize = 24.0F;
+-  constexpr float kNotificationIconGlyphSizeCompact = 20.0F;
+-  constexpr float kNotificationIconReferenceSize = 36.0F;
+-  constexpr float kPreviewMaxHeight = 140.0F;
+-  constexpr float kTopProgressInset = Style::spaceMd;
++  // A banner with less than this share of its time left was closed by its timeout.
++  constexpr float kExpiredProgress = 0.05F;
++  // The countdown bar stays clear of the rounded corners.
++  constexpr float kTopProgressInset = design::radius::banner;
+   constexpr auto kExitFallbackGrace = std::chrono::milliseconds(50);
+-
+-  float notificationIconRadius(float iconSize, float localScale = 1.0F) {
+-    const float baseRadius = Style::radiusMd * (iconSize / kNotificationIconReferenceSize);
+-    return std::min(iconSize * 0.5F, Style::scaledRadius(baseRadius, localScale));
+-  }
+-  constexpr std::string_view kNoctaliaGlyphIconPrefix = "noctalia-glyph:";
+-  constexpr float kIconTextGap = Style::spaceSm;
+-  constexpr float kActionGap = Style::spaceXs;
+-  constexpr float kActionRowGap = Style::spaceSm;
+   std::string fallbackActionLabel() { return i18n::tr("notifications.actions.fallback"); }
+ 
+   bool hasInlineReplyAction(const std::vector<std::string>& actions) {
+@@ -111,48 +102,17 @@ namespace {
+     }
+     return static_cast<int>(timeout);
+   }
+-  constexpr int kProgressHeight = 3;
+-  constexpr int kContentSlideOffset = 12; // subtle foreground slide during reveal/retract
+-  constexpr float kMetaFontSize = Style::fontSizeMini;
+-  constexpr float kSummaryFontSize = Style::fontSizeTitle;
+-  constexpr float kBodyFontSize = Style::fontSizeBody;
+-  constexpr int kMaxSummaryLines = 2;
+-  constexpr int kToastMaxBodyLines = 3;
+-  constexpr int kMaxToastCardHeight = 320;
++  constexpr float kProgressHeight = design::pt(3);
++  constexpr float kContentSlideOffset = design::space::m; // subtle foreground slide during reveal/retract
++  constexpr float kMaxToastCardHeight = design::pt(300);
++  // What fits into the tallest banner with its buttons; Notification Center shows the rest.
++  constexpr int kExpandedBodyLines = 13;
++  constexpr int kExpandedTitleLines = 2;
++  // As for panels: a compositor hands an on-demand surface the keyboard only when the pointer
++  // moves, so a reply asks for it outright and lets go once it has it.
++  constexpr auto kKeyboardRelaxDelay = std::chrono::milliseconds(100);
+ 
+-  float notificationUiScale(const ConfigService* config) {
+-    if (config == nullptr) {
+-      return 1.0F;
+-    }
+-    const auto& accessibility = config->config().accessibility;
+-    const auto& notification = config->config().notification;
+-    return std::max(0.1F, accessibility.uiScale * notification.scale);
+-  }
+-
+-  ColorSpec toastBorderColor(const ConfigService* config, Urgency urgency) {
+-    if (urgency == Urgency::Critical) {
+-      return colorSpecFromRole(ColorRole::Error);
+-    }
+-    if (config == nullptr) {
+-      return colorSpecFromRole(ColorRole::OutlineVariant);
+-    }
+-    return config->config().notification.borderColor;
+-  }
+-
+-  float toastBorderWidth(const ConfigService* config, Urgency urgency, float scale) {
+-    if (config == nullptr) {
+-      return (urgency == Urgency::Critical ? Style::emphasizedBorderWidth : Style::borderWidth) * scale;
+-    }
+-    const auto& notification = config->config().notification;
+-    if (!notification.border) {
+-      return 0.0F;
+-    }
+-    const float width = std::max(0.0F, notification.borderWidth);
+-    if (urgency == Urgency::Critical) {
+-      return std::max(Style::emphasizedBorderWidth, width) * scale;
+-    }
+-    return width * scale;
+-  }
++  float notificationUiScale(const ConfigService* config) { return notification_card::bannerScale(config); }
+ 
+   float notificationWidth(const ConfigService* config) {
+     if (config == nullptr) {
+@@ -163,41 +123,15 @@ namespace {
+ 
+   float cardWidth(float scale, float width) { return width * scale; }
+ 
+-  float paddingTop(float scale) { return kPaddingTop * scale; }
+-
+   float paddingX(float scale) { return kPaddingX * scale; }
+ 
+   float paddingBottom(float scale) { return kPaddingBottom * scale; }
+ 
+-  float cardInnerPad(float scale) { return kCardInnerPad * scale; }
+-
+-  float closeButtonSize(float scale) { return kCloseButtonSize * scale; }
+-
+-  float notificationIconSize(float scale, bool showActions) {
+-    return (showActions ? kNotificationIconSize : kNotificationIconSizeCompact) * scale;
+-  }
+-
+-  float notificationIconGlyphSize(float scale, bool showActions) {
+-    return (showActions ? kNotificationIconGlyphSize : kNotificationIconGlyphSizeCompact) * scale;
+-  }
+-
+-  float iconTextGap(float scale) { return kIconTextGap * scale; }
+-
+-  float actionGap(float scale) { return kActionGap * scale; }
+-
+-  float actionRowGap(float scale) { return kActionRowGap * scale; }
+-
+-  float progressHeight(float scale) { return static_cast<float>(kProgressHeight) * scale; }
++  float progressHeight(float scale) { return kProgressHeight * scale; }
+ 
+   float topProgressInset(float scale) { return kTopProgressInset * scale; }
+ 
+-  float metaFontSize(float scale) { return kMetaFontSize * scale; }
+-
+-  float summaryFontSize(float scale) { return kSummaryFontSize * scale; }
+-
+-  float bodyFontSize(float scale) { return kBodyFontSize * scale; }
+-
+-  float maxToastCardHeight(float scale) { return static_cast<float>(kMaxToastCardHeight) * scale; }
++  float maxToastCardHeight(float scale) { return kMaxToastCardHeight * scale; }
+ 
+   std::uint32_t surfaceWidth(float scale, float width, float innerPadX) {
+     return static_cast<std::uint32_t>(
+@@ -221,7 +155,7 @@ namespace {
+   }
+ 
+   float contentOffsetForReveal(float reveal, float scale) {
+-    return std::round(static_cast<float>(kContentSlideOffset) * scale * (1.0F - std::clamp(reveal, 0.0F, 1.0F)));
++    return std::round(kContentSlideOffset * scale * (1.0F - std::clamp(reveal, 0.0F, 1.0F)));
+   }
+ 
+   float cardRevealFromNode(
+@@ -305,20 +239,23 @@ namespace {
+       break;
+     }
+     }
++
++    // The close button reaches over the corner of a card that is fully open.
++    cardNode->setClipChildren(clampedReveal < 1.0F);
++
++    // The background covers what is revealed, so the card stays rounded while it opens.
++    auto& background = static_cast<Box&>(*cardContent->children().front());
++    auto& edge = static_cast<notification_card::StackEdge&>(*cardContent->children()[1]);
++    const float peek = edge.visible() ? edge.height() : 0.0F;
++    const float backgroundHeight = std::max(0.0F, cardNode->height() - peek);
++    background.setPosition(-cardContent->x(), -cardContent->y());
++    background.setFrameSize(cardNode->width(), backgroundHeight);
++    edge.setCardWidth(cardNode->width());
++    edge.setPosition(background.x() + notification_card::kStackInset * scale, background.y() + backgroundHeight);
+   }
+ 
+   std::int32_t outputLogicalHeight(const WaylandOutput& output) { return output.effectiveLogicalHeight(); }
+ 
+-  float notificationTextMaxWidth(float scale, float width, bool showActions) {
+-    return std::max(
+-        0.0F,
+-        cardWidth(scale, width)
+-            - cardInnerPad(scale) * 2.0F
+-            - notificationIconSize(scale, showActions)
+-            - iconTextGap(scale)
+-    );
+-  }
+-
+   bool shouldShowNotificationAppName(const ConfigService* config, std::string_view appName) {
+     if (StringUtils::isBlank(appName)) {
+       return false;
+@@ -335,66 +272,6 @@ namespace {
+ 
+   bool shouldShowCloseButton() { return Style::closeButtonsEnabled(); }
+ 
+-  std::unique_ptr<Button>
+-  makeNotificationActionButton(std::string_view actionKey, std::string_view label, bool icon, float scale) {
+-    if (icon) {
+-      auto button = ui::button({
+-          .glyph = std::string(actionKey),
+-          .glyphSize = Style::fontSizeBody * scale,
+-          .variant = ButtonVariant::Default,
+-          .padding = Style::spaceXs * scale,
+-          .styleRadius = Style::radiusMd,
+-          .styleRadiusScale = scale,
+-      });
+-      button->setTooltip(label);
+-      return button;
+-    }
+-    return ui::button({
+-        .text = std::string(label),
+-        .fontSize = Style::fontSizeCaption * scale,
+-        .variant = ButtonVariant::Default,
+-    });
+-  }
+-
+-  // Preview size inside the text column: full width at the image's aspect, capped in height.
+-  std::pair<float, float> previewSize(const NotificationPreview& preview, float maxWidth, float scale) {
+-    if (preview.width <= 0 || preview.height <= 0 || maxWidth <= 0.0F) {
+-      return {0.0F, 0.0F};
+-    }
+-    const float aspect = static_cast<float>(preview.width) / static_cast<float>(preview.height);
+-    float height = maxWidth / aspect;
+-    float width = maxWidth;
+-    const float maxHeight = kPreviewMaxHeight * scale;
+-    if (height > maxHeight) {
+-      height = maxHeight;
+-      width = height * aspect;
+-    }
+-    return {std::round(width), std::round(height)};
+-  }
+-
+-  std::unique_ptr<Flex>
+-  makePreviewRow(Renderer& renderer, const NotificationPreview& preview, float maxWidth, float scale, bool load) {
+-    const auto [width, height] = previewSize(preview, maxWidth, scale);
+-    auto row = ui::row({
+-        .align = FlexAlign::Start,
+-        .paddingV = Style::spaceXs * scale,
+-        .width = maxWidth,
+-    });
+-    auto image = ui::image({
+-        .fit = ImageFit::Cover,
+-        .radius = Style::scaledRadius(Style::radiusMd, scale),
+-        .width = width,
+-        .height = height,
+-    });
+-    if (load) {
+-      image->setSourceFile(
+-          renderer, preview.path, {.targetSize = static_cast<int>(std::ceil(std::max(width, height)))}
+-      );
+-    }
+-    row->addChild(std::move(image));
+-    return row;
+-  }
+-
+   ColorSpec toastProgressFillColor(Urgency urgency) {
+     switch (urgency) {
+     case Urgency::Critical:
+@@ -414,58 +291,102 @@ namespace {
+     return displayDurationMs >= 0 || urgency == Urgency::Critical;
+   }
+ 
+-  std::vector<std::unique_ptr<Button>>
+-  collectNotificationActionButtons(const std::vector<std::string>& actions, bool actionIcons, float scale) {
+-    std::vector<std::unique_ptr<Button>> buttons;
+-    const std::size_t limit = std::min(actions.size(), kMaxNotificationActions * 2);
+-    for (std::size_t i = 0; i + 1 < limit; i += 2) {
+-      const std::string& actionKey = actions[i];
+-      std::string actionLabel = actions[i + 1];
+-      if (actionKey.empty() || actionKey == "default") {
+-        continue;
+-      }
+-      if (StringUtils::isBlank(actionLabel)) {
+-        actionLabel = fallbackActionLabel();
+-      }
+-      buttons.push_back(makeNotificationActionButton(actionKey, actionLabel, actionIcons, scale));
++  struct BannerText {
++    std::string_view summary;
++    std::string_view body;
++    std::string_view appName;
++    bool showAppName = false;
++    std::string time;
++    int titleLines = 1;
++    int bodyLines = 0;
++    const NotificationPreview* preview = nullptr;
++
++    // Without a summary the app name is the title, and the footer would repeat it.
++    [[nodiscard]] bool titledByApp() const { return StringUtils::isBlank(summary); }
++    [[nodiscard]] std::string title() const {
++      return titledByApp() ? std::string(appName) : StringUtils::trimLeadingBlankLines(summary);
+     }
+-    return buttons;
++  };
++
++  struct BannerNodes {
++    notification_card::TitleRow* title = nullptr;
++    Label* body = nullptr;
++  };
++
++  // Artwork centred beside the title line, the body and the optional app name.
++  // Measuring and painting share it, so the planned height matches the card.
++  std::unique_ptr<Flex> makeContentRow(
++      Renderer& renderer, std::unique_ptr<Node> artwork, const BannerText& text, float cardW, float scale,
++      bool loadPreview, BannerNodes* out = nullptr
++  ) {
++    const float textWidth = notification_card::textWidth(cardW, scale);
++    const std::string body = StringUtils::trimLeadingBlankLines(text.body);
++
++    auto title = std::make_unique<notification_card::TitleRow>(scale);
++    title->bind(renderer, text.title(), text.time, textWidth, text.titleLines);
++    if (out != nullptr) {
++      out->title = title.get();
++    }
++
++    auto column = ui::column({.align = FlexAlign::Stretch, .width = textWidth});
++    column->addChild(std::move(title));
++    if (text.bodyLines > 0 && !StringUtils::isBlank(body)) {
++      column->addChild(
++          ui::label({
++              .out = out != nullptr ? &out->body : nullptr,
++              .text = notification_card::limitBody(renderer, body, textWidth, text.bodyLines, scale),
++              .fontSize = design::type::body * scale,
++              .color = ui::kit::label(),
++              .maxWidth = textWidth,
++              .maxLines = text.bodyLines,
++          })
++      );
++    }
++    if (text.preview != nullptr) {
++      column->addChild(notification_card::previewRow(renderer, *text.preview, textWidth, scale, loadPreview));
++    }
++    if (text.showAppName && !text.titledByApp()) {
++      column->addChild(
++          ui::label({
++              .text = std::string(text.appName),
++              .fontSize = design::type::footnote * scale,
++              .color = ui::kit::secondaryLabel(),
++              .maxWidth = textWidth,
++              .maxLines = 1,
++          })
++      );
++    }
++
++    auto row = ui::row({
++        .align = FlexAlign::Center,
++        .gap = notification_card::kArtworkGap * scale,
++        .padding = notification_card::kPadding * scale,
++        .width = cardW,
++    });
++    row->addChild(std::move(artwork));
++    row->addChild(std::move(column));
++    return row;
+   }
+ 
+-  float layoutNotificationActionsRow(
+-      Renderer& renderer, Flex& container, std::vector<std::unique_ptr<Button>>& buttons, float scale, float width
+-  ) {
+-    container.setDirection(FlexDirection::Vertical);
+-    container.setAlign(FlexAlign::Stretch);
+-    container.setJustify(FlexJustify::Start);
+-    container.setGap(actionGap(scale));
+-
+-    const float maxRowWidth = notificationTextMaxWidth(scale, width, true);
+-
+-    auto rows = wrapButtonsIntoRows(renderer, buttons, maxRowWidth, actionGap(scale));
+-    populateRowContainer(container, std::move(rows), maxRowWidth, actionGap(scale));
+-
+-    container.setSize(maxRowWidth, 0.0F);
+-    container.layout(renderer);
+-    return container.height() + actionRowGap(scale);
++  // The strip below the content that holds the action capsules or the reply field.
++  std::unique_ptr<Flex> makeCardTray(float cardW, float scale) {
++    const float padding = notification_card::kPadding * scale;
++    auto tray = ui::column({
++        .align = FlexAlign::Stretch,
++        .width = cardW,
++        .visible = false,
++        .participatesInLayout = false,
++    });
++    tray->setPadding(0.0F, padding, padding, padding);
++    return tray;
+   }
+ 
+   float measureToastCardHeight(
+-      Renderer& renderer, const ConfigService* config, std::string_view appName, std::string_view summary,
+-      std::string_view body, const std::vector<std::string>& actions, bool actionIcons,
+-      const std::optional<NotificationPreview>& preview, Urgency urgency, int displayDurationMs, int summaryLines,
+-      int bodyLines, float scale
++      Renderer& renderer, const ConfigService* config, const BannerText& text, Urgency urgency, int displayDurationMs,
++      float scale
+   ) {
+-    const float width = notificationWidth(config);
+-    const float cardW = cardWidth(scale, width);
++    const float cardW = cardWidth(scale, notificationWidth(config));
+     const float maxCardHeight = maxToastCardHeight(scale);
+-    const bool showActions = shouldShowNotificationActions(config);
+-    const float iconSize = notificationIconSize(scale, showActions);
+-    const float textMaxWidth = notificationTextMaxWidth(scale, width, showActions);
+-    const float topTextMaxWidth = shouldShowCloseButton()
+-        ? std::max(0.0F, textMaxWidth - closeButtonSize(scale) - Style::spaceSm * scale)
+-        : textMaxWidth;
+-    const bool showAppName = shouldShowNotificationAppName(config, appName);
+ 
+     auto card = ui::column({.maxHeight = maxCardHeight, .clipChildren = true, .width = cardW});
+     if (showToastProgressAccent(config, urgency, displayDurationMs)) {
+@@ -481,84 +402,8 @@ namespace {
+           })
+       );
+     }
+-
+-    auto content = ui::row(
+-        {
+-            .align = FlexAlign::Start,
+-            .gap = iconTextGap(scale),
+-            .padding = cardInnerPad(scale),
+-            .width = cardW,
+-        },
+-        ui::node({
+-            .width = iconSize,
+-            .height = iconSize,
+-        })
+-    );
+-
+-    auto textColumn = ui::column(
+-        {
+-            .align = FlexAlign::Stretch,
+-            .width = textMaxWidth,
+-        },
+-        ui::label({
+-            .text = StringUtils::trimLeadingBlankLines(summary),
+-            .fontSize = summaryFontSize(scale),
+-            .fontWeight = FontWeight::Bold,
+-            .color = colorSpecFromRole(ColorRole::OnSurface),
+-            .maxWidth = topTextMaxWidth,
+-            .maxLines = std::max(1, summaryLines),
+-        })
+-    );
+-
+-    if (bodyLines > 0 && !StringUtils::isBlank(body)) {
+-      textColumn->addChild(
+-          ui::label({
+-              .text = StringUtils::trimLeadingBlankLines(body),
+-              .fontSize = bodyFontSize(scale),
+-              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+-              .maxWidth = textMaxWidth,
+-              .maxLines = std::max(1, bodyLines),
+-          })
+-      );
+-    }
+-
+-    if (preview.has_value()) {
+-      textColumn->addChild(makePreviewRow(renderer, *preview, textMaxWidth, scale, false));
+-    }
+-
+-    auto buttons = shouldShowNotificationActions(config) ? collectNotificationActionButtons(actions, actionIcons, scale)
+-                                                         : std::vector<std::unique_ptr<Button>>{};
+-    if (!buttons.empty()) {
+-      auto actionsRow = ui::column({
+-          .padding = Style::spaceXs * scale,
+-      });
+-      layoutNotificationActionsRow(renderer, *actionsRow, buttons, scale, width);
+-      textColumn->addChild(std::move(actionsRow));
+-    }
+-
+-    if (showAppName) {
+-      textColumn->addChild(
+-          ui::row(
+-              {
+-                  .align = FlexAlign::Center,
+-                  .justify = FlexJustify::End,
+-                  .padding = Style::spaceXs * scale,
+-                  .width = textMaxWidth,
+-              },
+-              ui::label({
+-                  .text = std::string(appName),
+-                  .fontSize = metaFontSize(scale),
+-                  .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+-                  .maxWidth = textMaxWidth,
+-                  .maxLines = 1,
+-                  .textAlign = TextAlign::End,
+-              })
+-          )
+-      );
+-    }
+-
+-    content->addChild(std::move(textColumn));
+-    card->addChild(std::move(content));
++    const float side = notification_card::kArtworkSize * scale;
++    card->addChild(makeContentRow(renderer, ui::node({.width = side, .height = side}), text, cardW, scale, false));
+     card->layout(renderer);
+     return std::ceil(std::min(maxCardHeight, card->height()));
+   }
+@@ -588,7 +433,8 @@ namespace {
+ 
+   ToastSurfaceMargins toastSurfaceMargins(std::string_view position, int offsetX, int offsetY, float scale) {
+     const auto sideMargin = shell::surface_edge_inset::resolve(offsetX, paddingX(scale)).layerMargin;
+-    const auto verticalMargin = static_cast<std::int32_t>(offsetY);
++    const auto verticalMargin =
++        shell::surface_edge_inset::resolve(offsetY, notification_card::CornerButton::overhang(scale)).layerMargin;
+     ToastSurfaceMargins margins{
+         .top = verticalMargin,
+         .right = sideMargin,
+@@ -643,6 +489,41 @@ float NotificationToast::horizontalInnerPad(float scale) const {
+   return shell::surface_edge_inset::resolve(offX, paddingX(scale)).innerPadding;
+ }
+ 
++float NotificationToast::cardLeft(float scale) const {
++  const float pad = horizontalInnerPad(scale);
++  if (!notificationPosition().ends_with("_right")) {
++    return pad;
++  }
++  // The surface is a whole number of units wide; the slack goes to the side away from the screen edge.
++  const float width = notificationWidth(m_config);
++  return static_cast<float>(surfaceWidth(scale, width, pad)) - pad - cardWidth(scale, width);
++}
++
++float NotificationToast::topPad() const {
++  const float scale = notificationUiScale(m_config);
++  const int offY = m_config != nullptr ? std::max(0, m_config->config().notification.offsetY) : 0;
++  return shell::surface_edge_inset::resolve(offY, notification_card::CornerButton::overhang(scale)).innerPadding
++      + m_reservedTop;
++}
++
++void NotificationToast::keepBelow(float bottom) {
++  const int offY = m_config != nullptr ? std::max(0, m_config->config().notification.offsetY) : 0;
++  const float reserved = bottom > 0.0F && !isBottomStacking()
++      ? std::max(0.0F, bottom + kGap * notificationUiScale(m_config) - static_cast<float>(offY))
++      : 0.0F;
++  if (std::abs(m_reservedTop - reserved) < 0.5F) {
++    return;
++  }
++  m_reservedTop = reserved;
++  if (m_entries.empty()) {
++    return;
++  }
++  collapseStack();
++  for (std::size_t i = 0; i < m_entries.size(); ++i) {
++    syncEntryVisibility(i);
++  }
++}
++
+ void NotificationToast::onConfigReload() {
+   if (m_entries.empty() && m_instances.empty()) {
+     return;
+@@ -666,7 +547,7 @@ void NotificationToast::onConfigReload() {
+   for (std::size_t n = 0; n < m_entries.size(); ++n) {
+     const std::size_t i = newestOnEdge ? m_entries.size() - 1 - n : n;
+     auto& entry = m_entries[i];
+-    if (entry.exiting || (!newestOnEdge && !wasPlaced[i])) {
++    if (entry.exiting || entry.stackFront != 0 || (!newestOnEdge && !wasPlaced[i])) {
+       continue;
+     }
+     if (const auto placement = findPlacementY(entry.height, entry.targetOutput); placement.has_value()) {
+@@ -705,14 +586,19 @@ void NotificationToast::onOutputChange() {
+   requestLayout();
+ }
+ 
+-void NotificationToast::hideDndSuppressed() {
+-  std::erase_if(m_pendingAdds, [](const Notification& pending) {
+-    return pending.dndPolicy == NotificationDndPolicy::Respect;
+-  });
++void NotificationToast::hideDndSuppressed() { hideBanners(true); }
++
++void NotificationToast::hideForNotificationCenter() { hideBanners(false); }
++
++void NotificationToast::hideBanners(bool onlyDndSuppressed) {
++  const auto matches = [onlyDndSuppressed](NotificationDndPolicy policy) {
++    return !onlyDndSuppressed || policy == NotificationDndPolicy::Respect;
++  };
++  std::erase_if(m_pendingAdds, [&matches](const Notification& pending) { return matches(pending.dndPolicy); });
+ 
+   for (std::size_t index = m_entries.size(); index-- > 0;) {
+     const auto& entry = m_entries[index];
+-    if (entry.dndPolicy != NotificationDndPolicy::Respect) {
++    if (!matches(entry.dndPolicy)) {
+       continue;
+     }
+ 
+@@ -781,6 +667,10 @@ void NotificationToast::onNotificationEvent(const Notification& n, NotificationE
+         const bool prevShowAccent =
+             showToastProgressAccent(m_config, m_entries[i].urgency, m_entries[i].displayDurationMs);
+         m_entries[i].appName = notificationDisplayAppName(n);
++        m_entries[i].sourceAppName = n.appName;
++        m_entries[i].desktopEntry = n.desktopEntry;
++        m_entries[i].receivedWallClock = n.receivedWallClock;
++        m_entries[i].receivedTime = n.receivedTime;
+         m_entries[i].summary = n.summary;
+         m_entries[i].body = n.body;
+         m_entries[i].actions = n.actions;
+@@ -858,10 +748,7 @@ void NotificationToast::onNotificationEvent(const Notification& n, NotificationE
+             }
+ 
+             cs = {};
+-            InputArea* rebuilt = buildCard(
+-                *inst, m_entries[i], &cs.cardContent, &cs.cardForeground, &cs.progressBar, &cs.actionsRowNode,
+-                &cs.inlineReplyRowNode, &cs.inlineReplyInput
+-            );
++            InputArea* rebuilt = buildCard(*inst, m_entries[i], cs);
+             cs.cardNode = rebuilt;
+             cs.clipHeight = rebuilt->height();
+             const float revealY = hasPlacement(m_entries[i]) ? cardSurfaceY(*inst, i) : 0.0F;
+@@ -884,8 +771,7 @@ void NotificationToast::onNotificationEvent(const Notification& n, NotificationE
+                   preservedReveal, 1.0F, Style::animNormal, Easing::EaseOutCubic,
+                   [this, viewport = cs.cardNode, content = cs.cardContent, foreground = cs.cardForeground, targetY,
+                    cardHeight = cs.clipHeight, scale = notificationUiScale(m_config),
+-                   width = notificationWidth(m_config),
+-                   edgePad = horizontalInnerPad(notificationUiScale(m_config))](float v) {
++                   width = notificationWidth(m_config), edgePad = cardLeft(notificationUiScale(m_config))](float v) {
+                     applyCardRevealNodes(
+                         viewport, content, foreground, v, targetY, revealDirection(), cardHeight, scale, width, edgePad
+                     );
+@@ -972,6 +858,9 @@ void NotificationToast::onNotificationEvent(const Notification& n, NotificationE
+   }
+   case NotificationEvent::Closed:
+     std::erase_if(m_pendingAdds, [id = n.id](const Notification& pending) { return pending.id == id; });
++    if (const auto* entry = findEntry(n.id); entry != nullptr && entry->remainingProgress < kExpiredProgress) {
++      closeStacked(n.id, CloseReason::Expired);
++    }
+     removePopup(n.id);
+     break;
+   }
+@@ -993,6 +882,9 @@ void NotificationToast::flushPendingAdds() {
+   const bool dndEnabled = m_notifications != nullptr && m_notifications->doNotDisturb();
+   auto pending = std::move(m_pendingAdds);
+   m_pendingAdds.clear();
++  if (m_suppressed && m_suppressed()) {
++    return;
++  }
+   for (const auto& n : pending) {
+     if (!dndEnabled || n.dndPolicy != NotificationDndPolicy::Respect) {
+       addPopup(n);
+@@ -1013,6 +905,10 @@ void NotificationToast::addPopup(const Notification& n) {
+   entry.notificationId = n.id;
+   entry.targetOutput = m_followFocusedOutput ? m_focusedOutput : nullptr;
+   entry.appName = notificationDisplayAppName(n);
++  entry.sourceAppName = n.appName;
++  entry.desktopEntry = n.desktopEntry;
++  entry.receivedWallClock = n.receivedWallClock;
++  entry.receivedTime = n.receivedTime;
+   entry.summary = n.summary;
+   entry.body = n.body;
+   entry.actions = n.actions;
+@@ -1030,7 +926,7 @@ void NotificationToast::addPopup(const Notification& n) {
+   bool placed = false;
+   if (isNewestOnEdge()) {
+     const float placementBottom = maxPlacementBottom(entry.targetOutput);
+-    const float edgeY = isBottomStacking() ? placementBottom - entry.height : paddingTop(notificationUiScale(m_config));
++    const float edgeY = isBottomStacking() ? placementBottom - entry.height : topPad();
+     if (edgeY >= 0.0F && edgeY + entry.height <= placementBottom + 0.5F) {
+       entry.y = edgeY;
+       placed = true;
+@@ -1045,6 +941,7 @@ void NotificationToast::addPopup(const Notification& n) {
+     // duration when revealQueuedEntries() places the card.
+     m_notifications->pauseExpiry(n.id);
+   }
++  entry.groupKey = notification_card::groupKey(n, m_config);
+   m_entries.push_back(std::move(entry));
+   std::size_t index = m_entries.size() - 1;
+ 
+@@ -1054,8 +951,20 @@ void NotificationToast::addPopup(const Notification& n) {
+     }
+     inst->cards.resize(m_entries.size());
+   }
++  // A banner that takes the place of the one before it does not slide in over it.
++  const auto previous = std::ranges::find_if(m_entries, [this, index](const PopupEntry& other) {
++    return hasPlacement(other)
++        && other.notificationId != m_entries[index].notificationId
++        && std::abs(other.y - m_entries[index].y) < 0.5F;
++  });
++  const uint32_t previousId = previous != m_entries.end() ? previous->notificationId : 0;
++  syncStacks();
++  if (const auto* front = findEntry(previousId); front != nullptr) {
++    m_entries[index].replacesFront = front->stackFront == n.id;
++  }
+   reflowNewestOnEdge();
+   syncEntryVisibility(index);
++  m_entries[index].replacesFront = false;
+   revealQueuedEntries();
+   enforceMaxVisible();
+   reflowNewestOnEdge();
+@@ -1063,7 +972,93 @@ void NotificationToast::addPopup(const Notification& n) {
+   kLog.debug("notification toast: showing #{}", n.id);
+ }
+ 
++void NotificationToast::syncStacks() {
++  // Newest first: each front collects the older banners of its application.
++  std::unordered_map<std::string, uint32_t> fronts;
++  std::unordered_map<uint32_t, std::size_t> behind;
++  std::vector<std::size_t> hidden;
++  for (std::size_t i = m_entries.size(); i-- > 0;) {
++    auto& entry = m_entries[i];
++    entry.stackFront = 0;
++    if (entry.urgency == Urgency::Critical || m_expandedStacks.contains(entry.groupKey)) {
++      continue;
++    }
++    std::string key = entry.groupKey;
++    if (m_followFocusedOutput) {
++      key += '@' + std::to_string(std::bit_cast<std::uintptr_t>(entry.targetOutput));
++    }
++    const auto front = fronts.find(key);
++    const bool replying = std::ranges::any_of(m_instances, [i](const auto& inst) {
++      return i < inst->cards.size() && inst->cards[i].replyMode;
++    });
++    if (front == fronts.end() || entry.exiting || entry.hovered || replying) {
++      fronts[key] = entry.notificationId;
++      continue;
++    }
++    entry.stackFront = front->second;
++    ++behind[front->second];
++    hidden.push_back(i);
++  }
++
++  for (const std::size_t i : hidden) {
++    if (hasPlacement(m_entries[i])) {
++      m_entries[i].y = kQueuedY;
++      if (m_entries[i].rawTimeoutMs > 0 && m_notifications != nullptr) {
++        m_notifications->pauseExpiry(m_entries[i].notificationId);
++      }
++      syncEntryVisibility(i);
++    }
++  }
++
++  for (auto& entry : m_entries) {
++    const auto it = behind.find(entry.notificationId);
++    const std::size_t count = it != behind.end() ? it->second + 1 : 1;
++    if (entry.stackCount == count) {
++      continue;
++    }
++    entry.stackCount = count;
++    refreshEntryGeometry(entry);
++    syncCardChrome(entry.notificationId);
++  }
++}
++
++bool NotificationToast::takesSlot(const PopupEntry& entry) const {
++  if (!m_expandedStacks.contains(entry.groupKey)) {
++    return true;
++  }
++  const auto newest = std::ranges::find(std::views::reverse(m_entries), entry.groupKey, &PopupEntry::groupKey);
++  return newest->notificationId == entry.notificationId;
++}
++
++void NotificationToast::expandStack(uint32_t notificationId) {
++  const auto* front = findEntry(notificationId);
++  if (front == nullptr) {
++    return;
++  }
++  m_expandedStacks.emplace(front->groupKey, notificationId);
++  syncStacks();
++  revealQueuedEntries();
++  enforceMaxVisible();
++  reflowNewestOnEdge();
++}
++
++void NotificationToast::closeStacked(uint32_t frontId, CloseReason reason) {
++  std::vector<uint32_t> ids;
++  for (const auto& entry : m_entries) {
++    // A banner without a timeout outlives the one in front of it.
++    if (entry.stackFront == frontId
++        && !entry.exiting
++        && (reason != CloseReason::Expired || entry.displayDurationMs >= 0)) {
++      ids.push_back(entry.notificationId);
++    }
++  }
++  for (const uint32_t id : ids) {
++    requestClose(id, reason);
++  }
++}
++
+ void NotificationToast::requestClose(uint32_t notificationId, CloseReason reason) {
++  closeStacked(notificationId, reason);
+   if (m_notifications != nullptr) {
+     for (const auto& notification : m_notifications->all()) {
+       if (notification.id == notificationId) {
+@@ -1135,12 +1130,17 @@ void NotificationToast::finishRemoval(uint32_t notificationId) {
+     }
+   }
+ 
++  const std::string groupKey = std::move(m_entries[index].groupKey);
+   m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(index));
++  if (std::ranges::none_of(m_entries, [&groupKey](const PopupEntry& entry) { return entry.groupKey == groupKey; })) {
++    m_expandedStacks.erase(groupKey);
++  }
+ 
+   if (m_entries.empty()) {
+     destroySurfaces();
+   } else {
+     ensureSurfaces();
++    syncStacks();
+     if (m_config != nullptr && m_config->config().notification.collapseOnDismiss) {
+       collapseStack();
+     }
+@@ -1172,16 +1172,13 @@ void NotificationToast::addCardToInstance(Instance& inst, std::size_t entryIndex
+ 
+   auto& cs = inst.cards[entryIndex];
+   cs = {};
+-  InputArea* card = buildCard(
+-      inst, entry, &cs.cardContent, &cs.cardForeground, &cs.progressBar, &cs.actionsRowNode, &cs.inlineReplyRowNode,
+-      &cs.inlineReplyInput
+-  );
++  InputArea* card = buildCard(inst, entry, cs);
+   cs.cardNode = card;
+   cs.clipHeight = card->height();
+ 
+   const float targetY = cardSurfaceY(inst, entryIndex);
+   // Skip entry motion on scene rebuild once the toast has already revealed.
+-  const bool playEntryAnimation = !fromSceneRebuild || !entry.entryRevealed;
++  const bool playEntryAnimation = fromSceneRebuild ? !entry.entryRevealed : !entry.replacesFront;
+   applyCardReveal(cs, playEntryAnimation ? 0.0F : 1.0F, targetY, cs.clipHeight);
+ 
+   inst.sceneRoot->addChild(std::unique_ptr<Node>(card));
+@@ -1192,7 +1189,7 @@ void NotificationToast::addCardToInstance(Instance& inst, std::size_t entryIndex
+         0.0F, 1.0F, Style::animNormal, Easing::EaseOutCubic,
+         [this, viewport = cs.cardNode, content = cs.cardContent, foreground = cs.cardForeground, targetY,
+          cardHeight = cs.clipHeight, scale = notificationUiScale(m_config), width = notificationWidth(m_config),
+-         edgePad = horizontalInnerPad(notificationUiScale(m_config))](float v) {
++         edgePad = cardLeft(notificationUiScale(m_config))](float v) {
+           applyCardRevealNodes(
+               viewport, content, foreground, v, targetY, revealDirection(), cardHeight, scale, width, edgePad
+           );
+@@ -1209,6 +1206,15 @@ void NotificationToast::addCardToInstance(Instance& inst, std::size_t entryIndex
+     );
+   }
+ 
++  if (entry.replacesFront) {
++    entry.entryRevealed = true;
++    cs.cardForeground->setOpacity(0.0F);
++    inst.animations.animate(
++        0.0F, 1.0F, Style::animNormal, Easing::EaseOutCubic,
++        [content = cs.cardForeground](float v) { content->setOpacity(v); }, {}, cs.cardForeground
++    );
++  }
++
+   // Countdown. Every instance that hosts a card runs its own countdown animation and
+   // calls removePopup when it finishes; dismissPopup's `exiting` guard dedupes. Picking
+   // a single "driver" instance is unsafe because addCardToInstance skips instances
+@@ -1265,6 +1271,12 @@ void NotificationToast::addCardToInstance(Instance& inst, std::size_t entryIndex
+     endPopupHover(notificationId, totalDuration, progressBarPtr);
+   });
+ 
++  // Another output already has the pointer over this notification, or it was expanded before a rebuild.
++  if (entry.hovered || entry.expanded) {
++    applyCardChrome(inst, cs, entry);
++    reflowInstanceCards(inst);
++  }
++
+   updateInputRegion(inst);
+   if (inst.pointerInside) {
+     inst.inputDispatcher.pointerMotion(inst.lastPointerX, inst.lastPointerY, 0);
+@@ -1396,6 +1408,9 @@ void NotificationToast::dismissCardFromInstance(Instance& inst, std::size_t entr
+     return;
+   }
+ 
++  if (cs.closeButton != nullptr) {
++    cs.closeButton->setVisible(false);
++  }
+   Node* card = cs.cardNode;
+   Node* content = cs.cardContent;
+   Node* foreground = cs.cardForeground;
+@@ -1407,7 +1422,7 @@ void NotificationToast::dismissCardFromInstance(Instance& inst, std::size_t entr
+   cs.exitAnimId = inst.animations.animate(
+       startReveal, 0.0F, Style::animNormal, Easing::EaseInOutQuad,
+       [this, card, content, foreground, targetY, cardHeight, scale = notificationUiScale(m_config),
+-       width = notificationWidth(m_config), edgePad = horizontalInnerPad(notificationUiScale(m_config))](float v) {
++       width = notificationWidth(m_config), edgePad = cardLeft(notificationUiScale(m_config))](float v) {
+         applyCardRevealNodes(
+             card, content, foreground, v, targetY, revealDirection(), cardHeight, scale, width, edgePad
+         );
+@@ -1458,6 +1473,7 @@ void NotificationToast::beginPopupHover(uint32_t notificationId, const ProgressB
+   if (popup->hoverOwners == 1 && !popup->hovered) {
+     popup->hovered = true;
+     pauseTimeout(notificationId, progressBar);
++    syncCardChrome(notificationId);
+   } else if (progressBar != nullptr) {
+     popup->remainingProgress = std::clamp(progressBar->progress(), 0.0F, 1.0F);
+   }
+@@ -1505,6 +1521,10 @@ void NotificationToast::resetPopupHover(uint32_t notificationId, int totalDurati
+   popup->hovered = false;
+   if (resumeTimer) {
+     resumeTimeout(notificationId, totalDuration);
++    // Removal and rebuilds reset hover without resuming; their cards are going away.
++    syncCardChrome(notificationId);
++    // While the pointer was on it, newer banners of its application stayed apart.
++    syncStacks();
+   }
+   if (m_config != nullptr && m_config->config().notification.collapseOnDismiss) {
+     collapseStack();
+@@ -1643,11 +1663,11 @@ bool NotificationToast::revealQueuedEntries() {
+   // max_visible here.
+   const int max = m_config != nullptr ? m_config->config().notification.maxVisible : 0;
+   const auto stackIsFull = [this, max](const PopupEntry& entry) {
+-    if (max <= 0) {
++    if (max <= 0 || !takesSlot(entry)) {
+       return false;
+     }
+     const auto placedInStack = std::ranges::count_if(m_entries, [this, &entry](const PopupEntry& other) {
+-      return hasPlacement(other) && entriesShareStack(entry, other);
++      return hasPlacement(other) && takesSlot(other) && entriesShareStack(entry, other);
+     });
+     return placedInStack >= max;
+   };
+@@ -1655,9 +1675,10 @@ bool NotificationToast::revealQueuedEntries() {
+   bool placed = false;
+   do {
+     placed = false;
+-    for (std::size_t i = 0; i < m_entries.size(); ++i) {
++    for (std::size_t n = 0; n < m_entries.size(); ++n) {
++      const std::size_t i = isNewestOnEdge() ? m_entries.size() - 1 - n : n;
+       auto& entry = m_entries[i];
+-      if (entry.exiting || hasPlacement(entry) || stackIsFull(entry)) {
++      if (entry.exiting || entry.stackFront != 0 || hasPlacement(entry) || stackIsFull(entry)) {
+         continue;
+       }
+       const auto placement = findPlacementY(entry.height, entry.targetOutput);
+@@ -1691,7 +1712,7 @@ void NotificationToast::enforceMaxVisible() {
+ 
+   std::vector<std::vector<std::size_t>> placedGroups;
+   for (std::size_t i = 0; i < m_entries.size(); ++i) {
+-    if (!hasPlacement(m_entries[i])) {
++    if (!hasPlacement(m_entries[i]) || !takesSlot(m_entries[i])) {
+       continue;
+     }
+     auto group = std::ranges::find_if(placedGroups, [this, i](const auto& indices) {
+@@ -1884,27 +1905,44 @@ float NotificationToast::notificationScale() const {
+ 
+ void NotificationToast::refreshEntryGeometry(PopupEntry& entry) const {
+   if (m_renderContext == nullptr) {
+-    entry.toastBodyLines = StringUtils::isBlank(entry.body) ? 0 : kToastMaxBodyLines;
++    entry.toastBodyLines = StringUtils::isBlank(entry.body) ? 0 : notification_card::kBodyMaxLines;
+     entry.height = maxToastCardHeight(notificationUiScale(m_config));
+     return;
+   }
+ 
+   const float scale = notificationUiScale(m_config);
+-  entry.toastBodyLines = StringUtils::isBlank(entry.body) ? 0 : kToastMaxBodyLines;
++  // As applyCardChrome shows it.
++  const bool expanded = entry.expanded && entry.stackCount <= 1;
++  entry.toastBodyLines = StringUtils::isBlank(entry.body) ? 0
++      : expanded                                          ? kExpandedBodyLines
++                                                          : notification_card::kBodyMaxLines;
+   ScaledRenderer measureRenderer(*m_renderContext, notificationScale());
+   entry.height = std::min(
+       maxToastCardHeight(scale),
+       measureToastCardHeight(
+-          measureRenderer, m_config, entry.appName, entry.summary, entry.body, entry.actions, entry.actionIcons,
+-          entry.preview, entry.urgency, entry.displayDurationMs, kMaxSummaryLines, entry.toastBodyLines, scale
++          measureRenderer, m_config,
++          BannerText{
++              .summary = entry.summary,
++              .body = entry.body,
++              .appName = entry.appName,
++              .showAppName = shouldShowNotificationAppName(m_config, entry.appName),
++              .time = notification_card::arrivalTime(entry.receivedWallClock, entry.receivedTime),
++              .titleLines = expanded ? kExpandedTitleLines : 1,
++              .bodyLines = entry.toastBodyLines,
++              .preview = entry.preview.has_value() ? &*entry.preview : nullptr,
++          },
++          entry.urgency, entry.displayDurationMs, scale
+       )
+   );
++  if (entry.stackCount > 1) {
++    entry.height += notification_card::kStackPeek * scale;
++  }
+ }
+ 
+ float NotificationToast::layoutBottomForSurfaceHeight(float surfaceHeight) const {
+   const float scale = notificationUiScale(m_config);
+   const float edgePadding = isBottomStacking() ? 0.0F : paddingBottom(scale);
+-  return std::max(paddingTop(scale), surfaceHeight - edgePadding);
++  return std::max(topPad(), surfaceHeight - edgePadding);
+ }
+ 
+ float NotificationToast::entryOffsetFromPlacementBottom(const PopupEntry& entry) const {
+@@ -1944,7 +1982,7 @@ float NotificationToast::cardSurfaceY(const Instance& inst, std::size_t entryInd
+     items.push_back({i, primary, entry.height});
+   }
+   if (items.empty()) {
+-    return bottom ? layoutBottom : paddingTop(scale);
++    return bottom ? layoutBottom : topPad();
+   }
+   std::ranges::sort(items, {}, &Item::primary);
+ 
+@@ -2020,8 +2058,7 @@ void NotificationToast::alignBottomStackToPlacementBottom(wl_output* targetOutpu
+     return;
+   }
+ 
+-  const float scale = notificationUiScale(m_config);
+-  const float topPadding = paddingTop(scale);
++  const float topPadding = topPad();
+   const float delta = maxPlacementBottom(targetOutput) - stackBottom;
+   if (std::abs(delta) <= 0.5F) {
+     return;
+@@ -2044,7 +2081,7 @@ void NotificationToast::alignBottomStackToPlacementBottom(wl_output* targetOutpu
+ void NotificationToast::collapseStack() {
+   const float scale = notificationUiScale(m_config);
+   const float layoutGap = kGap * scale;
+-  const float topPad = paddingTop(scale);
++  const float topPad = this->topPad();
+   const auto collapseOutput = [this, scale, layoutGap, topPad](wl_output* targetOutput) {
+     const float placementBottom = maxPlacementBottom(targetOutput);
+ 
+@@ -2070,7 +2107,18 @@ void NotificationToast::collapseStack() {
+ 
+     float cursor = isBottomStacking() ? 0.0F : topPad;
+     if (isNewestOnEdge()) {
+-      std::ranges::sort(placed, std::ranges::greater{}, &PlacedEntry::index);
++      // Newest first, with the banners of an expanded stack together below their newest one.
++      // Their place is remembered, so closing that one does not move the rest.
++      for (const auto& p : placed) {
++        if (const auto it = m_expandedStacks.find(m_entries[p.index].groupKey); it != m_expandedStacks.end()) {
++          it->second = std::max(it->second, m_entries[p.index].notificationId);
++        }
++      }
++      std::ranges::sort(placed, std::ranges::greater{}, [this](const PlacedEntry& p) {
++        const auto& entry = m_entries[p.index];
++        const auto it = m_expandedStacks.find(entry.groupKey);
++        return std::pair{it != m_expandedStacks.end() ? it->second : entry.notificationId, entry.notificationId};
++      });
+ 
+       struct ReservedSlot {
+         float start;
+@@ -2180,7 +2228,7 @@ void NotificationToast::collapseStack() {
+           cs.entryAnimId = inst->animations.animate(
+               currentReveal, 1.0F, Style::animNormal, Easing::EaseOutCubic,
+               [this, viewport, content, foreground, newSurfY, cardHeight, scale, width = notificationWidth(m_config),
+-               edgePad = horizontalInnerPad(scale)](float v) {
++               edgePad = cardLeft(scale)](float v) {
+                 applyCardRevealNodes(
+                     viewport, content, foreground, v, newSurfY, revealDirection(), cardHeight, scale, width, edgePad
+                 );
+@@ -2198,7 +2246,7 @@ void NotificationToast::collapseStack() {
+           continue;
+         }
+ 
+-        const float px = horizontalInnerPad(scale);
++        const float px = cardLeft(scale);
+         const float oldSurfY = cs.cardNode->y();
+         Node* cardNode = cs.cardNode;
+ 
+@@ -2264,7 +2312,7 @@ std::optional<float> NotificationToast::findPlacementY(
+   const float bottom = maxPlacementBottom(targetOutput);
+   const float scale = notificationUiScale(m_config);
+   const float layoutGap = kGap * scale;
+-  const float topPadding = paddingTop(scale);
++  const float topPadding = topPad();
+   if (isBottomStacking()) {
+     std::ranges::sort(occupied, std::ranges::greater{}, &Interval::bottom);
+     float cursorBottom = bottom;
+@@ -2489,6 +2537,7 @@ void NotificationToast::destroySurfaces() {
+   }
+   m_instances.clear();
+   m_entries.clear();
++  m_expandedStacks.clear();
+   kLog.debug("notification toast: all surfaces destroyed");
+ }
+ 
+@@ -2554,6 +2603,7 @@ void NotificationToast::buildScene(Instance& inst, uint32_t width, uint32_t heig
+   inst.inputDispatcher.setSceneRoot(sceneRoot.get());
+   inst.inputDispatcher.setTextInputContext(inst.surface->wlSurface(), m_wayland->textInputService());
+   inst.sceneRoot = std::move(sceneRoot);
++  ui::glass::setInk(*inst.sceneRoot);
+   inst.inputDispatcher.setCursorShapeCallback([this](uint32_t serial, uint32_t shape) {
+     m_wayland->setCursorShape(serial, shape);
+   });
+@@ -2610,18 +2660,36 @@ void NotificationToast::updateInputRegion(Instance& inst) const {
+     if (card.cardNode->width() <= 0.5F || card.cardNode->height() <= 0.5F) {
+       continue;
+     }
+-    const int rx = static_cast<int>(std::floor(card.cardNode->x()));
+-    const int ry = static_cast<int>(std::floor(card.cardNode->y()));
+-    const int rw = std::max(1, static_cast<int>(std::ceil(card.cardNode->width())));
+-    const int rh = std::max(1, static_cast<int>(std::ceil(card.cardNode->height())));
+-    rects.push_back({rx, ry, rw, rh});
++    const auto addInput = [&rects](float x, float y, float width, float height) {
++      rects.push_back(
++          {static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)),
++           std::max(1, static_cast<int>(std::ceil(width))), std::max(1, static_cast<int>(std::ceil(height)))}
++      );
++    };
++    addInput(card.cardNode->x(), card.cardNode->y(), card.cardNode->width(), card.cardNode->height());
++    if (card.closeButton != nullptr && card.closeButton->visible()) {
++      addInput(
++          card.cardNode->x() + card.closeButton->x(), card.cardNode->y() + card.closeButton->y(),
++          card.closeButton->width(), card.closeButton->height()
++      );
++    }
+     // Input rounds outward; blur rounds each edge to the nearest pixel so it does not overshoot the drawn card.
+     const int bx = static_cast<int>(std::lround(card.cardNode->x()));
+     const int by = static_cast<int>(std::lround(card.cardNode->y()));
+     const int bw = std::max(1, static_cast<int>(std::lround(card.cardNode->x() + card.cardNode->width())) - bx);
+-    const int bh = std::max(1, static_cast<int>(std::lround(card.cardNode->y() + card.cardNode->height())) - by);
+-    auto strips = Surface::tessellateRoundedRect(bx, by, bw, bh, Style::scaledRadiusXl(notificationUiScale(m_config)));
++    const float peek = card.stackEdge != nullptr && card.stackEdge->visible() ? card.stackEdge->height() : 0.0F;
++    const int bh = std::max(1, static_cast<int>(std::lround(card.cardNode->y() + card.cardNode->height() - peek)) - by);
++    auto strips = Surface::tessellateRoundedRect(
++        bx, by, bw, bh, Style::scaledRadius(design::radius::banner, notificationUiScale(m_config))
++    );
++
+     blurRects.insert(blurRects.end(), strips.begin(), strips.end());
++    if (peek > 0.0F) {
++      blurRects.push_back(
++          {bx + static_cast<int>(std::lround(card.stackEdge->x())), by + bh,
++           static_cast<int>(std::lround(card.stackEdge->width())), static_cast<int>(std::lround(peek))}
++      );
++    }
+   }
+ 
+   inst.surface->setInputRegion(rects);
+@@ -2639,29 +2707,18 @@ void NotificationToast::applyCardReveal(Instance::CardState& cs, float reveal, f
+   const float width = notificationWidth(m_config);
+   applyCardRevealNodes(
+       cs.cardNode, cs.cardContent, cs.cardForeground, reveal, y, revealDirection(), cardHeight, scale, width,
+-      horizontalInnerPad(scale)
++      cardLeft(scale)
+   );
+ }
+ 
+-InputArea* NotificationToast::buildCard(
+-    Instance& outputInstance, const PopupEntry& entry, Node** outCardContent, Node** outCardForeground,
+-    ProgressBar** outProgress, Node** outActionsRow, Node** outInlineReplyRow, Input** outInlineReplyInput
+-) {
++InputArea* NotificationToast::buildCard(Instance& outputInstance, const PopupEntry& entry, Instance::CardState& cs) {
+   m_renderContext->makeCurrent(outputInstance.surface->renderTarget());
+   Renderer& renderer = outputInstance.surface->renderTarget().renderer();
+   const float scale = notificationUiScale(m_config);
+-  const bool hasInlineReply = hasInlineReplyAction(entry.actions);
+   const bool showActions = shouldShowNotificationActions(m_config);
+-  const float iconSize = notificationIconSize(scale, showActions);
+-  const float iconGlyphSize = notificationIconGlyphSize(scale, showActions);
+   const float width = notificationWidth(m_config);
+   const float cardW = cardWidth(scale, width);
+   const float maxCardHeight = maxToastCardHeight(scale);
+-  const float textMaxWidth = notificationTextMaxWidth(scale, width, showActions);
+-  const float topTextMaxWidth = shouldShowCloseButton()
+-      ? std::max(0.0F, textMaxWidth - closeButtonSize(scale) - Style::spaceSm * scale)
+-      : textMaxWidth;
+-  const bool showAppName = shouldShowNotificationAppName(m_config, entry.appName);
+ 
+   auto viewport = ui::inputArea({});
+   viewport->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}));
+@@ -2671,35 +2728,33 @@ InputArea* NotificationToast::buildCard(
+                             hasNotificationAction(entry.actions, "default")](const InputArea::PointerData& data) {
+     if (data.button == BTN_RIGHT) {
+       requestClose(id, CloseReason::Dismissed);
++    } else if (const auto* front = findEntry(id);
++               data.button == BTN_LEFT && front != nullptr && front->stackCount > 1) {
++      DeferredCall::callLater([this, id] { expandStack(id); });
+     } else if (data.button == BTN_LEFT && hasDefaultAction && m_notifications != nullptr) {
+       const std::string activationToken =
+           m_wayland != nullptr ? m_wayland->requestActivationToken(sourceSurface) : std::string{};
+       if (!m_notifications->invokeAction(id, "default", activationToken, true)) {
+         kLog.warn("notification toast: failed to invoke default action for #{}", id);
+       }
++    } else if (data.button == BTN_LEFT) {
++      DeferredCall::callLater([this, id] { toggleExpanded(id); });
+     }
+   });
+   viewport->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+ 
+-  auto cardRoot = ui::node({.out = outCardContent});
++  auto cardRoot = ui::node({.out = &cs.cardContent});
+ 
+   auto foreground = ui::column({
+-      .maxHeight = maxCardHeight,
+       .clipChildren = true,
+       .width = cardW,
+   });
+-  *outCardForeground = foreground.get();
++  cs.cardForeground = foreground.get();
+ 
+-  const float bgAlpha = m_config != nullptr ? m_config->config().notification.backgroundOpacity : 0.97F;
+-  const float borderWidth = toastBorderWidth(m_config, entry.urgency, scale);
+-  const ColorSpec borderColor = toastBorderColor(m_config, entry.urgency);
+-  if (outProgress != nullptr) {
+-    *outProgress = nullptr;
+-  }
+   if (showToastProgressAccent(m_config, entry.urgency, entry.displayDurationMs)) {
+     foreground->addChild(
+         ui::progressBar({
+-            .out = outProgress,
++            .out = &cs.progressBar,
+             .fill = toastProgressFillColor(entry.urgency),
+             .track = clearColorSpec(),
+             .radius = progressHeight(scale) * 0.5F,
+@@ -2711,393 +2766,235 @@ InputArea* NotificationToast::buildCard(
+     );
+   }
+ 
+-  auto contentRow = ui::row({
+-      .align = FlexAlign::Start,
+-      .gap = iconTextGap(scale),
+-      .padding = cardInnerPad(scale),
+-      .width = cardW,
+-  });
+-
+-  auto iconSlot = ui::node({
+-      .width = iconSize,
+-      .height = iconSize,
+-  });
+-
+-  bool iconAssigned = false;
+-  Image* fileIcon = nullptr;
+-  if (entry.icon.has_value()) {
+-    const std::string& rawIcon = *entry.icon;
+-    if (rawIcon.size() > kNoctaliaGlyphIconPrefix.size()
+-        && std::string_view(rawIcon.data(), kNoctaliaGlyphIconPrefix.size()) == kNoctaliaGlyphIconPrefix) {
+-      const std::string_view glyphName(
+-          rawIcon.data() + kNoctaliaGlyphIconPrefix.size(), rawIcon.size() - kNoctaliaGlyphIconPrefix.size()
++  auto artwork = std::make_unique<notification_card::Artwork>(scale);
++  {
++    const int targetSize = static_cast<int>(std::round(notification_card::kArtworkSize * scale));
++    notification_card::ArtworkSource source;
++    source.glyph = notification_card::glyphIconName(entry.icon);
++    source.image = entry.imageData.has_value() ? &*entry.imageData : nullptr;
++    source.imageKey = entry.notificationId;
++    source.iconPath = resolveNotificationIconPath(entry);
++    source.iconIsSenderPicture = notification_card::isSenderPicture(entry.icon, entry.iconIsAppIcon);
++    source.appIconPath = notification_card::appIconPath(
++        entry.icon, entry.iconIsAppIcon, entry.desktopEntry, entry.sourceAppName, m_iconResolver, targetSize
++    );
++    if (m_config != nullptr) {
++      source.appIconTint = effectiveShellAppIconColorizationTint(
++          m_config->config().shell, entry.iconIsAppIcon && m_config->config().notification.colorizeIcons
+       );
+-      if (!glyphName.empty()) {
+-        iconSlot->addChild(
+-            ui::glyph({
+-                .glyph = std::string(glyphName),
+-                .glyphSize = iconGlyphSize,
+-                .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+-                .configure = [iconSize, &renderer](Glyph& glyph) {
+-                  glyph.measure(renderer);
+-                  glyph.setPosition(
+-                      std::round((iconSize - glyph.width()) * 0.5F), std::round((iconSize - glyph.height()) * 0.5F)
+-                  );
+-                },
+-            })
+-        );
+-        iconAssigned = true;
+-      }
+     }
+-  }
+-  if (!iconAssigned) {
+-    if (entry.imageData.has_value()) {
+-      const auto& image = *entry.imageData;
+-      if (image.width > 0 && image.height > 0 && !image.data.empty()) {
+-        auto appIcon = ui::image({
+-            .fit = ImageFit::Cover,
+-            .radius = notificationIconRadius(iconSize, scale),
+-            .width = iconSize,
+-            .height = iconSize,
+-            .configure = [](Image& control) { control.setPosition(0.0F, 0.0F); },
+-        });
+-        const bool validImageMetadata = image.bitsPerSample == 8
+-            && ((image.channels == 4 && image.hasAlpha) || (image.channels == 3 && !image.hasAlpha));
+-        const PixmapFormat format = image.channels == 3 ? PixmapFormat::RGB : PixmapFormat::RGBA;
+-        if (validImageMetadata
+-            && appIcon->setSourceRaw(
+-                renderer, image.data.data(), image.data.size(), image.width, image.height, image.rowStride, format, true
+-            )) {
+-          iconSlot->addChild(std::move(appIcon));
+-          iconAssigned = true;
+-        } else if (!validImageMetadata) {
+-          kLog.warn(
+-              "notification toast: unsupported image-data avatar metadata for #{} (alpha={}, bits={}, channels={})",
+-              entry.notificationId, image.hasAlpha, image.bitsPerSample, image.channels
+-          );
+-        } else {
+-          kLog.warn(
+-              "notification toast: failed to load image-data avatar for #{} ({}x{}, bytes={})", entry.notificationId,
+-              image.width, image.height, image.data.size()
+-          );
+-        }
+-      } else {
+-        kLog.warn(
+-            "notification toast: invalid image-data avatar for #{} ({}x{}, bytes={})", entry.notificationId,
+-            image.width, image.height, image.data.size()
+-        );
+-      }
+-    }
+-
+-    if (!iconAssigned) {
+-      const std::string iconPath = resolveNotificationIconPath(entry);
+-      if (!iconPath.empty()) {
+-        auto appIcon = ui::image({
+-            .fit = ImageFit::Cover,
+-            .radius = notificationIconRadius(iconSize, scale),
+-            .width = iconSize,
+-            .height = iconSize,
+-            .configure = [](Image& image) { image.setPosition(0.0F, 0.0F); },
+-        });
+-        if (m_config != nullptr) {
+-          appIcon->setAppIconColorization(effectiveShellAppIconColorizationTint(
+-              m_config->config().shell, entry.iconIsAppIcon && m_config->config().notification.colorizeIcons
+-          ));
+-        }
+-        appIcon->setSourceFile(renderer, iconPath, {.targetSize = static_cast<int>(std::round(iconSize))});
+-        if (appIcon->loadState() != ImageLoadState::Failed) {
+-          fileIcon = static_cast<Image*>(iconSlot->addChild(std::move(appIcon)));
+-          iconAssigned = true;
+-        } else {
+-          kLog.warn("notification toast: failed to load icon image for #{} from '{}'", entry.notificationId, iconPath);
+-        }
+-      }
+-    }
+-  }
+-
+-  // The bell stays hidden behind a loading file icon and only appears if its decode fails.
+-  auto* fallbackGlyph = static_cast<Glyph*>(iconSlot->addChild(
+-      ui::glyph({
+-          .glyph = "bell",
+-          .glyphSize = iconGlyphSize,
+-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+-          .visible = !iconAssigned,
+-          .configure = [iconSize, &renderer](Glyph& glyph) {
+-            glyph.measure(renderer);
+-            glyph.setPosition(
+-                std::round((iconSize - glyph.width()) * 0.5F), std::round((iconSize - glyph.height()) * 0.5F)
+-            );
+-          },
+-      })
+-  ));
+-  if (fileIcon != nullptr) {
+-    fileIcon->setAsyncReadyCallback([fileIcon, fallbackGlyph, notificationId = entry.notificationId,
+-                                     instance = &outputInstance] {
+-      if (fileIcon->loadState() == ImageLoadState::Failed) {
+-        kLog.warn(
+-            "notification toast: failed to load icon image for #{} from '{}'", notificationId, fileIcon->sourcePath()
+-        );
+-        fileIcon->setVisible(false);
+-        fallbackGlyph->setVisible(true);
+-      }
++    artwork->setOnChange([instance = &outputInstance] {
+       if (instance->surface != nullptr) {
+         instance->surface->requestRedraw();
+       }
+     });
++    artwork->bind(renderer, source);
++    artwork->setCount(renderer, entry.stackCount);
++    cs.artwork = artwork.get();
+   }
+ 
+-  contentRow->addChild(std::move(iconSlot));
++  const BannerText text{
++      .summary = entry.summary,
++      .body = entry.body,
++      .appName = entry.appName,
++      .showAppName = shouldShowNotificationAppName(m_config, entry.appName),
++      .time = notification_card::arrivalTime(entry.receivedWallClock, entry.receivedTime),
++      .titleLines = entry.expanded ? kExpandedTitleLines : 1,
++      .bodyLines = entry.toastBodyLines,
++      .preview = entry.preview.has_value() ? &*entry.preview : nullptr,
++  };
++  BannerNodes nodes;
++  foreground->addChild(makeContentRow(renderer, std::move(artwork), text, cardW, scale, true, &nodes));
++  cs.titleRow = nodes.title;
++  cs.bodyLabel = nodes.body;
++  if (notification_card::canExpand(
++          renderer, text.title(), StringUtils::trimLeadingBlankLines(entry.body), text.time,
++          notification_card::textWidth(cardW, scale), scale
++      )) {
++    auto chevron = notification_card::expandButton(scale);
++    cs.expandButton = chevron.get();
++    chevron->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
++    chevron->setOnEnter([this, id = entry.notificationId] { beginPopupHover(id); });
++    chevron->setOnLeave([this, id = entry.notificationId, totalDuration = entry.displayDurationMs] {
++      endPopupHover(id, totalDuration);
++    });
++    chevron->setOnClick([this, id = entry.notificationId] {
++      DeferredCall::callLater([this, id] { toggleExpanded(id); });
++    });
++    nodes.title->setAccessory(std::move(chevron));
++  }
+ 
+-  const std::string displaySummary = StringUtils::trimLeadingBlankLines(entry.summary);
+-  const std::string displayBody = StringUtils::trimLeadingBlankLines(entry.body);
+-  auto textColumn = ui::column(
+-      {
+-          .align = FlexAlign::Stretch,
+-          .width = textMaxWidth,
+-      },
+-      ui::label({
+-          .text = displaySummary,
+-          .fontSize = summaryFontSize(scale),
+-          .fontWeight = FontWeight::Bold,
+-          .color = colorSpecFromRole(ColorRole::OnSurface),
+-          .maxWidth = topTextMaxWidth,
+-          .maxLines = kMaxSummaryLines,
+-      })
+-  );
+-  std::unique_ptr<Flex> actionsRow;
+-  std::unique_ptr<Flex> inlineReplyRow;
+-  std::unique_ptr<Input> inlineReplyInput;
+-  std::unique_ptr<Button> inlineReplySendButton;
+-  Input* inlineReplyInputPtr = nullptr;
++  // Both trays stay hidden until the pointer is over the card (actions) or the
++  // user picks Reply.
+   if (showActions && !entry.actions.empty()) {
+     const uint32_t notificationId = entry.notificationId;
+     const int totalDuration = entry.displayDurationMs;
++    const float trayWidth = std::max(0.0F, cardW - notification_card::kPadding * scale * 2.0F);
+ 
+-    // Build action buttons row (always visible initially)
+-    {
+-      std::vector<std::unique_ptr<Button>> buttons;
+-      const std::size_t limit = std::min(entry.actions.size(), kMaxNotificationActions * 2);
+-      for (std::size_t i = 0; i + 1 < limit; i += 2) {
+-        const std::string actionKey = entry.actions[i];
+-        std::string actionLabel = entry.actions[i + 1];
+-        if (actionKey.empty() || actionKey == "default") {
+-          continue;
+-        }
+-        if (StringUtils::isBlank(actionLabel)) {
+-          actionLabel = fallbackActionLabel();
+-        }
+-
+-        auto actionButton = makeNotificationActionButton(actionKey, actionLabel, entry.actionIcons, scale);
+-        actionButton->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
+-        actionButton->setOnEnter([this, notificationId] { beginPopupHover(notificationId); });
+-        actionButton->setOnLeave([this, notificationId, totalDuration] {
+-          endPopupHover(notificationId, totalDuration);
+-        });
+-        actionButton->setOnClick([this, id = entry.notificationId, actionKey, sourceSurface] {
+-          if (actionKey == "inline-reply") {
+-            enterInlineReplyMode(id);
+-            return;
+-          }
+-          if (m_notifications == nullptr) {
+-            return;
+-          }
+-          const std::string activationToken =
+-              m_wayland != nullptr ? m_wayland->requestActivationToken(sourceSurface) : std::string{};
+-          if (!m_notifications->invokeAction(id, actionKey, activationToken, true)) {
+-            kLog.warn("notification toast: failed to invoke action '{}' for #{}", actionKey, id);
+-          }
+-        });
+-        buttons.push_back(std::move(actionButton));
++    auto buttons = notification_card::actionRow(trayWidth, scale);
++    const std::size_t limit = std::min(entry.actions.size(), kMaxNotificationActions * 2);
++    for (std::size_t i = 0; i + 1 < limit; i += 2) {
++      const std::string actionKey = entry.actions[i];
++      std::string actionLabel = entry.actions[i + 1];
++      if (actionKey.empty() || actionKey == "default") {
++        continue;
++      }
++      if (StringUtils::isBlank(actionLabel)) {
++        actionLabel = fallbackActionLabel();
+       }
+ 
+-      if (!buttons.empty()) {
+-        actionsRow = ui::column({
+-            .padding = Style::spaceXs * scale,
+-        });
+-        layoutNotificationActionsRow(renderer, *actionsRow, buttons, scale, width);
+-      }
++      auto actionButton = notification_card::actionButton(actionKey, actionLabel, entry.actionIcons, scale);
++      actionButton->setMaxWidth(trayWidth);
++      actionButton->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
++      actionButton->setOnEnter([this, notificationId] { beginPopupHover(notificationId); });
++      actionButton->setOnLeave([this, notificationId, totalDuration] { endPopupHover(notificationId, totalDuration); });
++      actionButton->setOnClick([this, id = entry.notificationId, actionKey, sourceSurface] {
++        if (actionKey == "inline-reply") {
++          enterInlineReplyMode(id);
++          return;
++        }
++        if (m_notifications == nullptr) {
++          return;
++        }
++        const std::string activationToken =
++            m_wayland != nullptr ? m_wayland->requestActivationToken(sourceSurface) : std::string{};
++        if (!m_notifications->invokeAction(id, actionKey, activationToken, true)) {
++          kLog.warn("notification toast: failed to invoke action '{}' for #{}", actionKey, id);
++        }
++      });
++      buttons->addChild(std::move(actionButton));
+     }
+ 
+-    // Inline reply row (hidden until the user taps Reply).
+-    if (hasInlineReply) {
+-      const uint32_t replyNotificationId = entry.notificationId;
+-      const int replyTotalDuration = entry.displayDurationMs;
+-      inlineReplyRow = ui::row({
++    if (!buttons->children().empty()) {
++      auto tray = makeCardTray(cardW, scale);
++      tray->addChild(std::move(buttons));
++      cs.actionsRowNode = foreground->addChild(std::move(tray));
++    }
++
++    if (hasInlineReplyAction(entry.actions)) {
++      auto replyRow = ui::row({
+           .align = FlexAlign::Center,
+           .gap = kInlineReplyGap * scale,
+-          .padding = Style::spaceXs * scale,
+-          .width = textMaxWidth,
+-          .visible = false,
+-          .participatesInLayout = false,
++          .width = trayWidth,
+       });
+ 
+-      inlineReplyInput = ui::input({
+-          .out = &inlineReplyInputPtr,
+-          .placeholder = inlineReplyPlaceholder(entry.actions),
+-          .fontSize = Style::fontSizeCaption * scale,
+-          .controlHeight = kInlineReplyInputHeight * scale,
+-          .horizontalPadding = Style::spaceSm * scale,
+-          .frameVisible = true,
+-          .flexGrow = 1.0F,
+-          .onSubmit = [this, id = entry.notificationId,
+-                       sourceSurface](const std::string& text) { submitInlineReply(id, text, sourceSurface); },
+-          .configure =
+-              [this, replyNotificationId, replyTotalDuration](Input& input) {
+-                InputArea* const replyInputArea = input.inputArea();
+-                replyInputArea->setOnFocusGain([this, replyNotificationId] {
+-                  if (auto* popup = findEntry(replyNotificationId); popup != nullptr) {
+-                    popup->replyInputFocused = true;
+-                    for (auto& inst : m_instances) {
+-                      if (auto* state = findCardState(*inst, replyNotificationId);
+-                          state != nullptr && state->progressBar != nullptr) {
+-                        popup->remainingProgress = std::clamp(state->progressBar->progress(), 0.0F, 1.0F);
+-                        break;
++      replyRow->addChild(
++          ui::input({
++              .out = &cs.inlineReplyInput,
++              .placeholder = inlineReplyPlaceholder(entry.actions),
++              .fontSize = design::type::callout * scale,
++              .controlHeight = kReplyControlHeight * scale,
++              .horizontalPadding = design::space::s * scale,
++              .frameVisible = true,
++              .flexGrow = 1.0F,
++              .onSubmit = [this, id = entry.notificationId,
++                           sourceSurface](const std::string& text) { submitInlineReply(id, text, sourceSurface); },
++              .configure =
++                  [this, notificationId, totalDuration](Input& input) {
++                    InputArea* const replyInputArea = input.inputArea();
++                    replyInputArea->setOnFocusGain([this, notificationId] {
++                      if (auto* popup = findEntry(notificationId); popup != nullptr) {
++                        popup->replyInputFocused = true;
++                        for (auto& inst : m_instances) {
++                          if (auto* state = findCardState(*inst, notificationId);
++                              state != nullptr && state->progressBar != nullptr) {
++                            popup->remainingProgress = std::clamp(state->progressBar->progress(), 0.0F, 1.0F);
++                            break;
++                          }
++                        }
+                       }
+-                    }
+-                  }
+-                  pauseCountdowns(replyNotificationId);
+-                  if (m_notifications != nullptr) {
+-                    m_notifications->pauseExpiry(replyNotificationId);
+-                  }
+-                });
+-                replyInputArea->setOnFocusLoss([this, replyNotificationId, replyTotalDuration] {
+-                  if (auto* popup = findEntry(replyNotificationId); popup != nullptr) {
+-                    for (auto& inst : m_instances) {
+-                      if (auto* state = findCardState(*inst, replyNotificationId);
+-                          state != nullptr && state->progressBar != nullptr) {
+-                        popup->remainingProgress = std::clamp(state->progressBar->progress(), 0.0F, 1.0F);
+-                        break;
++                      pauseCountdowns(notificationId);
++                      if (m_notifications != nullptr) {
++                        m_notifications->pauseExpiry(notificationId);
+                       }
+-                    }
+-                    popup->replyInputFocused = false;
+-                  }
+-                  resumeTimeout(replyNotificationId, replyTotalDuration);
+-                });
+-                // Pointer hover must not restyle the field; only real focus should show the active chrome.
+-                replyInputArea->setOnEnter([this, replyNotificationId](const InputArea::PointerData&) {
+-                  beginPopupHover(replyNotificationId);
+-                });
+-                replyInputArea->setOnLeave([this, replyNotificationId, replyTotalDuration] {
+-                  endPopupHover(replyNotificationId, replyTotalDuration);
+-                });
+-              },
+-      });
++                    });
++                    replyInputArea->setOnFocusLoss([this, notificationId, totalDuration] {
++                      if (auto* popup = findEntry(notificationId); popup != nullptr) {
++                        for (auto& inst : m_instances) {
++                          if (auto* state = findCardState(*inst, notificationId);
++                              state != nullptr && state->progressBar != nullptr) {
++                            popup->remainingProgress = std::clamp(state->progressBar->progress(), 0.0F, 1.0F);
++                            break;
++                          }
++                        }
++                        popup->replyInputFocused = false;
++                      }
++                      resumeTimeout(notificationId, totalDuration);
++                    });
++                    // Pointer hover must not restyle the field; only real focus should show the active chrome.
++                    replyInputArea->setOnEnter([this, notificationId](const InputArea::PointerData&) {
++                      beginPopupHover(notificationId);
++                    });
++                    replyInputArea->setOnLeave([this, notificationId, totalDuration] {
++                      endPopupHover(notificationId, totalDuration);
++                    });
++                  },
++          })
++      );
+ 
+-      inlineReplySendButton = ui::button({
+-          .glyph = "send",
+-          .glyphSize = Style::fontSizeBody * scale,
+-          .variant = ButtonVariant::Default,
+-          .minWidth = kInlineReplySendButtonSize * scale,
+-          .minHeight = kInlineReplySendButtonSize * scale,
+-          .padding = Style::spaceXs * scale,
+-          .styleRadius = Style::radiusMd,
+-          .styleRadiusScale = scale,
+-          .onClick = [this, id = entry.notificationId, sourceSurface] { submitInlineReply(id, {}, sourceSurface); },
+-          .onEnter = [this, notificationId = entry.notificationId] { beginPopupHover(notificationId); },
+-          .onLeave = [this, notificationId = entry.notificationId,
+-                      totalDuration = entry.displayDurationMs] { endPopupHover(notificationId, totalDuration); },
+-          .configure = [](Button& button) { button.setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER); },
+-      });
++      const float sendSize = kReplyControlHeight * scale;
++      replyRow->addChild(
++          ui::button({
++              .glyph = "send",
++              .glyphSize = design::size::iconSmall * scale,
++              .variant = ButtonVariant::Primary,
++              .minWidth = sendSize,
++              .minHeight = sendSize,
++              .padding = 0.0F,
++              .radius = sendSize * 0.5F,
++              .onClick = [this, id = entry.notificationId, sourceSurface] { submitInlineReply(id, {}, sourceSurface); },
++              .onEnter = [this, notificationId] { beginPopupHover(notificationId); },
++              .onLeave = [this, notificationId, totalDuration] { endPopupHover(notificationId, totalDuration); },
++              .configure = [](Button& button) { button.setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER); },
++          })
++      );
+ 
+-      inlineReplyRow->addChild(std::move(inlineReplyInput));
+-      inlineReplyRow->addChild(std::move(inlineReplySendButton));
+-      inlineReplyInput = nullptr;
++      auto tray = makeCardTray(cardW, scale);
++      tray->addChild(std::move(replyRow));
++      cs.inlineReplyRowNode = foreground->addChild(std::move(tray));
+     }
+   }
+ 
+-  auto body = ui::label({
+-      .text = displayBody,
+-      .fontSize = bodyFontSize(scale),
+-      .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+-      .maxWidth = textMaxWidth,
+-      .maxLines = std::max(1, entry.toastBodyLines),
+-      .visible = entry.toastBodyLines > 0 && !StringUtils::isBlank(displayBody),
+-      .participatesInLayout = entry.toastBodyLines > 0 && !StringUtils::isBlank(displayBody),
+-  });
+-  textColumn->addChild(std::move(body));
+-
+-  if (entry.preview.has_value()) {
+-    textColumn->addChild(makePreviewRow(renderer, *entry.preview, textMaxWidth, scale, true));
+-  }
+-
+-  if (actionsRow != nullptr) {
+-    *outActionsRow = actionsRow.get();
+-    textColumn->addChild(std::move(actionsRow));
+-  } else {
+-    *outActionsRow = nullptr;
+-  }
+-
+-  if (inlineReplyRow != nullptr) {
+-    *outInlineReplyRow = inlineReplyRow.get();
+-    *outInlineReplyInput = inlineReplyInputPtr;
+-    textColumn->addChild(std::move(inlineReplyRow));
+-  } else {
+-    *outInlineReplyRow = nullptr;
+-    *outInlineReplyInput = nullptr;
+-  }
+-
+-  if (showAppName) {
+-    auto footerRow = ui::row(
+-        {
+-            .align = FlexAlign::Center,
+-            .justify = FlexJustify::End,
+-            .padding = Style::spaceXs * scale,
+-            .width = textMaxWidth,
+-        },
+-        ui::label({
+-            .text = entry.appName,
+-            .fontSize = metaFontSize(scale),
+-            .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+-            .maxWidth = textMaxWidth,
+-            .maxLines = 1,
+-            .textAlign = TextAlign::End,
+-        })
+-    );
+-    textColumn->addChild(std::move(footerRow));
+-  }
+-
+-  contentRow->addChild(std::move(textColumn));
+-  foreground->addChild(std::move(contentRow));
+   foreground->layout(renderer);
+ 
+-  const float cardHeight = std::min(maxCardHeight, foreground->height());
++  const float faceHeight = std::min(maxCardHeight, foreground->height());
++  auto edge = std::make_unique<notification_card::StackEdge>(scale);
++  edge->setCardWidth(cardW);
++  edge->setVisible(entry.stackCount > 1);
++  const float cardHeight = faceHeight + (edge->visible() ? edge->height() : 0.0F);
+   cardRoot->setSize(cardW, cardHeight);
+   viewport->setSize(cardW, cardHeight);
+-  viewport->setClipChildren(true);
+ 
+   cardRoot->addChild(
++      // First child: applyCardRevealNodes finds it there.
+       ui::box({
++          .out = &cs.background,
+           .width = cardW,
+-          .height = cardHeight,
+-          .configure = [scale, bgAlpha, borderWidth, borderColor](Box& box) {
+-            box.setCardStyle(scale);
+-            box.setFill(colorSpecFromRole(ColorRole::Surface, bgAlpha));
+-            box.setBorder(borderColor, borderWidth);
+-          },
++          .height = faceHeight,
++          .configure = [this, scale](Box& box) { notification_card::paintCard(box, m_config, scale); },
+       })
+   );
++  edge->setPosition(notification_card::kStackInset * scale, faceHeight);
++  // Second child, for the same reason.
++  cs.stackEdge = static_cast<notification_card::StackEdge*>(cardRoot->addChild(std::move(edge)));
+ 
+   cardRoot->addChild(std::move(foreground));
+   if (shouldShowCloseButton()) {
+-    cardRoot->addChild(
+-        ui::button({
+-            .glyph = "close",
+-            .glyphSize = kCloseGlyphSize * scale,
+-            .variant = ButtonVariant::Ghost,
+-            .minWidth = closeButtonSize(scale),
+-            .minHeight = closeButtonSize(scale),
+-            .padding = 0.0F,
+-            .onClick = [this, id = entry.notificationId] { requestClose(id, CloseReason::Dismissed); },
+-            .onEnter = [this, notificationId = entry.notificationId] { beginPopupHover(notificationId); },
+-            .onLeave = [this, notificationId = entry.notificationId,
+-                        totalDuration = entry.displayDurationMs] { endPopupHover(notificationId, totalDuration); },
+-            .configure =
+-                [cardW, scale](Button& button) {
+-                  button.setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
+-                  button.setPosition(cardW - cardInnerPad(scale) - closeButtonSize(scale), cardInnerPad(scale));
+-                },
+-        })
++    auto close = std::make_unique<notification_card::CornerButton>(scale, [this, id = entry.notificationId] {
++      DeferredCall::callLater([this, id] { requestClose(id, CloseReason::Dismissed); });
++    });
++    close->bind(renderer, entry.stackCount > 1);
++    close->setCursorShape(WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER);
++    close->setOnHover(
++        [this, notificationId = entry.notificationId, instance = &outputInstance] {
++          beginPopupHover(notificationId);
++          updateInputRegion(*instance);
++        },
++        [this, notificationId = entry.notificationId, totalDuration = entry.displayDurationMs] {
++          endPopupHover(notificationId, totalDuration);
++        }
+     );
++    cs.closeButton = static_cast<notification_card::CornerButton*>(cardRoot->addChild(std::move(close)));
+   }
+   cardRoot->layout(renderer);
+   viewport->addChild(std::move(cardRoot));
+@@ -3105,6 +3002,117 @@ InputArea* NotificationToast::buildCard(
+   return viewport.release();
+ }
+ 
++void NotificationToast::applyCardChrome(Instance& inst, Instance::CardState& cs, const PopupEntry& entry) {
++  if (cs.cardNode == nullptr || cs.cardForeground == nullptr || inst.surface == nullptr) {
++    return;
++  }
++
++  const auto reveal = [](Node* node, bool show) {
++    if (node != nullptr) {
++      node->setVisible(show);
++      node->setParticipatesInLayout(show);
++    }
++  };
++  reveal(cs.inlineReplyRowNode, cs.replyMode);
++  reveal(cs.actionsRowNode, entry.hovered && !cs.replyMode);
++  if (cs.closeButton != nullptr) {
++    cs.closeButton->setVisible(entry.hovered);
++  }
++  cs.stackEdge->setVisible(entry.stackCount > 1);
++  // A stack expands into its banners instead.
++  const bool expandable = cs.expandButton != nullptr && entry.stackCount <= 1;
++  const bool expanded = expandable && entry.expanded;
++  if (cs.expandButton != nullptr) {
++    notification_card::showExpanded(*cs.expandButton, expanded);
++    cs.titleRow->showAccessory(expandable && entry.hovered);
++  }
++  cs.titleRow->setMaxLines(expanded ? kExpandedTitleLines : 1);
++  if (cs.bodyLabel != nullptr) {
++    cs.bodyLabel->setMaxLines(expanded ? kExpandedBodyLines : notification_card::kBodyMaxLines);
++  }
++
++  if (m_renderContext == nullptr || !m_renderContext->makeCurrent(inst.surface->renderTarget())) {
++    return;
++  }
++  Renderer& renderer = inst.surface->renderTarget().renderer();
++  {
++    UiPhaseScope layoutPhase(UiPhase::Layout);
++    if (cs.bodyLabel != nullptr) {
++      const float scale = notificationUiScale(m_config);
++      cs.bodyLabel->setText(
++          notification_card::limitBody(
++              renderer, StringUtils::trimLeadingBlankLines(entry.body),
++              notification_card::textWidth(cardWidth(scale, notificationWidth(m_config)), scale),
++              expanded ? kExpandedBodyLines : notification_card::kBodyMaxLines, scale
++          )
++      );
++    }
++    cs.artwork->setCount(renderer, entry.stackCount);
++    if (cs.closeButton != nullptr) {
++      cs.closeButton->bind(renderer, entry.stackCount > 1);
++    }
++    cs.cardForeground->layout(renderer);
++    const float cardW = cardWidth(notificationUiScale(m_config), notificationWidth(m_config));
++    cs.clipHeight = cs.cardForeground->height() + (cs.stackEdge->visible() ? cs.stackEdge->height() : 0.0F);
++    if (cs.cardContent != nullptr) {
++      cs.cardContent->setSize(cardW, cs.clipHeight);
++    }
++    if (cs.background != nullptr) {
++      cs.background->setSize(cardW, cs.cardForeground->height());
++    }
++    // The buttons that just appeared need their hit areas sized.
++    if (cs.cardContent != nullptr) {
++      cs.cardContent->layout(renderer);
++    }
++  }
++}
++
++void NotificationToast::reflowInstanceCards(Instance& inst) {
++  for (std::size_t i = 0; i < inst.cards.size() && i < m_entries.size(); ++i) {
++    auto& cs = inst.cards[i];
++    auto& entry = m_entries[i];
++    if (cs.cardNode == nullptr || entry.exiting || !hasPlacement(entry)) {
++      continue;
++    }
++    const float y = cardSurfaceY(inst, i);
++    const bool moved = std::abs(y - cs.cardNode->y()) > 0.5F;
++    const bool resized = std::abs(cs.clipHeight - cs.cardNode->height()) > 0.5F;
++    if (!moved && !resized) {
++      continue;
++    }
++    if (cs.slideAnimId != 0) {
++      inst.animations.cancel(cs.slideAnimId);
++      cs.slideAnimId = 0;
++    }
++    // A running reveal would keep painting the old height and position.
++    if (cs.entryAnimId != 0) {
++      inst.animations.cancel(cs.entryAnimId);
++      cs.entryAnimId = 0;
++      entry.entryRevealed = true;
++    }
++    applyCardReveal(cs, 1.0F, y, cs.clipHeight);
++  }
++  updateInputRegion(inst);
++  if (inst.surface != nullptr) {
++    inst.surface->requestRedraw();
++  }
++}
++
++void NotificationToast::syncCardChrome(uint32_t notificationId) {
++  const auto* entry = findEntry(notificationId);
++  if (entry == nullptr || entry->exiting) {
++    return;
++  }
++  for (auto& inst : m_instances) {
++    auto* state = findCardState(*inst, notificationId);
++    if (state == nullptr || state->cardNode == nullptr) {
++      continue;
++    }
++    applyCardChrome(*inst, *state, *entry);
++    reflowInstanceCards(*inst);
++  }
++}
++
+ void NotificationToast::submitInlineReply(
+     uint32_t notificationId, const std::string& replyText, wl_surface* sourceSurface
+ ) {
+@@ -3133,6 +3141,27 @@ void NotificationToast::submitInlineReply(
+   }
+ }
+ 
++void NotificationToast::toggleExpanded(uint32_t notificationId) {
++  auto* entry = findEntry(notificationId);
++  if (entry == nullptr || entry->exiting || entry->stackCount > 1) {
++    return;
++  }
++  const bool expandable = std::ranges::any_of(m_instances, [this, notificationId](const auto& inst) {
++    const auto* state = findCardState(*inst, notificationId);
++    return state != nullptr && state->expandButton != nullptr;
++  });
++  if (!expandable) {
++    return;
++  }
++  entry->expanded = !entry->expanded;
++  refreshEntryGeometry(*entry);
++  syncCardChrome(notificationId);
++  collapseStack();
++  for (std::size_t i = 0; i < m_entries.size(); ++i) {
++    syncEntryVisibility(i);
++  }
++}
++
+ void NotificationToast::enterInlineReplyMode(uint32_t notificationId) {
+   for (auto& inst : m_instances) {
+     if (inst->sceneRoot == nullptr) {
+@@ -3144,22 +3173,41 @@ void NotificationToast::enterInlineReplyMode(uint32_t notificationId) {
+       }
+       auto& cs = inst->cards[ci];
+       cs.replyMode = true;
+-      if (cs.actionsRowNode != nullptr) {
+-        cs.actionsRowNode->setVisible(false);
+-        cs.actionsRowNode->setParticipatesInLayout(false);
+-      }
+-      if (cs.inlineReplyRowNode != nullptr) {
+-        cs.inlineReplyRowNode->setVisible(true);
+-        cs.inlineReplyRowNode->setParticipatesInLayout(true);
+-      }
++      applyCardChrome(*inst, cs, m_entries[ci]);
++      reflowInstanceCards(*inst);
+       if (inst->surface != nullptr) {
+         inst->surface->requestLayout();
+       }
++      if (inst->pointerInside && cs.inlineReplyInput != nullptr) {
++        inst->inputDispatcher.setFocus(cs.inlineReplyInput->inputArea());
++      }
+     }
+     syncKeyboardInteractivity(*inst);
+   }
+ }
+ 
++void NotificationToast::leaveInlineReplyMode(uint32_t notificationId) {
++  for (auto& inst : m_instances) {
++    auto* state = findCardState(*inst, notificationId);
++    const auto* entry = findEntry(notificationId);
++    if (state == nullptr || !state->replyMode || entry == nullptr) {
++      continue;
++    }
++    state->replyMode = false;
++    if (state->inlineReplyInput != nullptr) {
++      state->inlineReplyInput->setValue({});
++    }
++    clearInlineReplyFocus(*inst);
++    applyCardChrome(*inst, *state, *entry);
++    reflowInstanceCards(*inst);
++    if (inst->surface != nullptr) {
++      inst->surface->requestLayout();
++    }
++    syncKeyboardInteractivity(*inst);
++  }
++  syncStacks();
++}
++
+ bool NotificationToast::isInlineReplyInputArea(const Instance& inst, const InputArea* area) {
+   if (area == nullptr) {
+     return false;
+@@ -3208,7 +3256,7 @@ bool NotificationToast::pointerHitsInlineReplyInput(const Instance& inst, const
+   return false;
+ }
+ 
+-void NotificationToast::syncKeyboardInteractivity(Instance& inst) const {
++void NotificationToast::syncKeyboardInteractivity(Instance& inst) {
+   if (inst.surface == nullptr) {
+     return;
+   }
+@@ -3221,7 +3269,21 @@ void NotificationToast::syncKeyboardInteractivity(Instance& inst) const {
+     }
+   }
+ 
+-  inst.surface->setKeyboardInteractivity(needsKeyboard ? LayerShellKeyboard::OnDemand : LayerShellKeyboard::None);
++  if (needsKeyboard == inst.takesKeyboard) {
++    return;
++  }
++  inst.takesKeyboard = needsKeyboard;
++  inst.keyboardRelaxTimer.stop();
++  if (!needsKeyboard) {
++    inst.surface->setKeyboardInteractivity(LayerShellKeyboard::None);
++  } else if (m_platform == nullptr || !m_platform->focusGrabService().available()) {
++    inst.surface->setKeyboardInteractivity(LayerShellKeyboard::OnDemand);
++  } else {
++    inst.surface->setKeyboardInteractivity(LayerShellKeyboard::Exclusive);
++    inst.keyboardRelaxTimer.start(kKeyboardRelaxDelay, [surface = inst.surface.get()] {
++      surface->setKeyboardInteractivity(LayerShellKeyboard::OnDemand);
++    });
++  }
+ }
+ 
+ bool NotificationToast::onKeyboardEvent(const KeyboardEvent& event) {
+@@ -3245,6 +3307,15 @@ bool NotificationToast::onKeyboardEvent(const KeyboardEvent& event) {
+     return false;
+   }
+ 
++  if (event.pressed && !event.preedit && KeybindMatcher::matches(KeybindAction::Cancel, event.sym, event.modifiers)) {
++    for (std::size_t ci = 0; ci < target->cards.size() && ci < m_entries.size(); ++ci) {
++      if (target->cards[ci].replyMode) {
++        DeferredCall::callLater([this, id = m_entries[ci].notificationId] { leaveInlineReplyMode(id); });
++        return true;
++      }
++    }
++  }
++
+   InputArea* const focused = target->inputDispatcher.focusedArea();
+   if (focused == nullptr) {
+     return false;
+@@ -3352,8 +3423,7 @@ std::string NotificationToast::resolveNotificationIconPath(const PopupEntry& ent
+   if (!entry.icon.has_value() || entry.icon->empty()) {
+     return {};
+   }
+-  if (entry.icon->size() > kNoctaliaGlyphIconPrefix.size()
+-      && std::string_view(entry.icon->data(), kNoctaliaGlyphIconPrefix.size()) == kNoctaliaGlyphIconPrefix) {
++  if (!notification_card::glyphIconName(entry.icon).empty()) {
+     return {};
+   }
+ 
+@@ -3430,10 +3500,7 @@ std::string NotificationToast::resolveNotificationIconPath(const PopupEntry& ent
+   }
+ 
+   const std::string& resolved = m_iconResolver.resolve(
+-      localPath,
+-      static_cast<int>(
+-          std::round(notificationIconSize(notificationUiScale(m_config), shouldShowNotificationActions(m_config)))
+-      )
++      localPath, static_cast<int>(std::round(notification_card::kArtworkSize * notificationUiScale(m_config)))
+   );
+   if (!resolved.empty()) {
+     return resolved;
+diff --git a/src/shell/notification/notification_toast.h b/src/shell/notification/notification_toast.h
+index 1bb0fd9b7637b9b23a0faa93200744f3523499e5..9329951a93a3a187c60c8a3c28b32f5838dba3a0 100644
+--- a/src/shell/notification/notification_toast.h
++++ b/src/shell/notification/notification_toast.h
+@@ -7,17 +7,21 @@
+ #include "system/icon_resolver.h"
+ #include "ui/signal.h"
+ 
++#include <functional>
+ #include <memory>
+ #include <string_view>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <vector>
+ 
++class Box;
++class Button;
+ class ConfigService;
+ class CompositorPlatform;
+ class HttpClient;
+ class Input;
+ class InputArea;
++class Label;
+ class LayerSurface;
+ class NotificationManager;
+ class Node;
+@@ -31,6 +35,13 @@ struct WaylandOutput;
+ struct wl_output;
+ struct wl_surface;
+ 
++namespace notification_card {
++  class Artwork;
++  class CornerButton;
++  class StackEdge;
++  class TitleRow;
++} // namespace notification_card
++
+ class NotificationToast {
+ public:
+   enum class RevealDirection { FromLeft, FromRight, FromTop, FromBottom };
+@@ -48,6 +59,13 @@ public:
+   void onConfigReload();
+   void onOutputChange();
+   void hideDndSuppressed();
++  // Notification Center shows the same notifications, so their banners step aside.
++  void hideForNotificationCenter();
++  // While this returns true, new notifications get no banner.
++  void setSuppressed(std::function<bool()> suppressed) { m_suppressed = std::move(suppressed); }
++  // Moves banners at the top of the screen below this line, for the volume overlay in the same
++  // corner. 0 lets them return.
++  void keepBelow(float bottom);
+   void requestLayout();
+   void requestRedraw();
+ 
+@@ -55,12 +73,19 @@ public:
+   bool onKeyboardEvent(const KeyboardEvent& event);
+ 
+   float horizontalInnerPad(float scale) const;
++  // Where the cards start on their surface.
++  float cardLeft(float scale) const;
++  float topPad() const;
+ 
+ private:
+   // Per-notification visual state (shared across all instances)
+   struct PopupEntry {
+     uint32_t notificationId = 0;
+-    std::string appName;
++    std::string appName;                     // display name
++    std::string sourceAppName;               // as sent, for the desktop entry lookup
++    std::optional<std::string> desktopEntry; // desktop-entry hint
++    std::optional<WallTimePoint> receivedWallClock;
++    std::optional<TimePoint> receivedTime;
+     std::string summary;
+     std::string body;
+     std::vector<std::string> actions;
+@@ -80,12 +105,17 @@ private:
+     float height = 0.0F;
+     // Planned toast chrome (refreshEntryGeometry); buildCard must match these for placement vs paint.
+     int toastBodyLines = 0;
++    bool expanded = false; // shows the text a collapsed banner cuts off
+     bool exiting = false;
+     bool hovered = false; // pointer is currently over the card on some instance
+     int hoverOwners = 0;
+     std::uint64_t hoverResetToken = 0;
+     bool hoverResetPending = false;
+     bool replyInputFocused = false;
++    std::string groupKey;
++    uint32_t stackFront = 0;    // the banner this one waits behind; 0 = not in a stack
++    std::size_t stackCount = 1; // banners in the stack this one leads
++    bool replacesFront = false; // takes the place of the banner it now covers
+     Timer exitFallbackTimer;
+   };
+ 
+@@ -101,6 +131,8 @@ private:
+     InputDispatcher inputDispatcher;
+     bool pointerInside = false;
+     bool rebuildRequested = false;
++    bool takesKeyboard = false;
++    Timer keyboardRelaxTimer;
+     float sceneRenderScale = 0.0F;
+ 
+     // Per-entry visual nodes for this instance
+@@ -108,6 +140,13 @@ private:
+       Node* cardNode = nullptr;
+       Node* cardContent = nullptr;
+       Node* cardForeground = nullptr;
++      Box* background = nullptr;
++      notification_card::Artwork* artwork = nullptr;
++      notification_card::TitleRow* titleRow = nullptr;
++      Label* bodyLabel = nullptr;
++      Button* expandButton = nullptr; // only where there is more to show
++      notification_card::StackEdge* stackEdge = nullptr;
++      notification_card::CornerButton* closeButton = nullptr;
+       ProgressBar* progressBar = nullptr;
+       Node* actionsRowNode = nullptr;
+       Node* inlineReplyRowNode = nullptr;
+@@ -127,19 +166,28 @@ private:
+     float lastPointerY = 0.0F;
+   };
+ 
++  void hideBanners(bool onlyDndSuppressed);
+   void onNotificationEvent(const Notification& n, NotificationEvent event);
+   void schedulePendingAdds();
+   void flushPendingAdds();
+   void addPopup(const Notification& n);
+   void dismissPopup(std::size_t index);
++  // Closes the banner together with those stacked behind it.
+   void requestClose(uint32_t notificationId, CloseReason reason);
++  void closeStacked(uint32_t frontId, CloseReason reason);
++  void syncStacks();
++  void expandStack(uint32_t notificationId);
++  // The older banners of an expanded stack do not count toward the visible maximum.
++  bool takesSlot(const PopupEntry& entry) const;
+   void removePopup(uint32_t notificationId);
+   void finishRemoval(uint32_t notificationId);
+   void finishExitingEntryIfOrphaned(uint32_t notificationId);
+   void updateInputRegion(Instance& inst) const;
++  void toggleExpanded(uint32_t notificationId);
+   void enterInlineReplyMode(uint32_t notificationId);
++  void leaveInlineReplyMode(uint32_t notificationId);
+   void submitInlineReply(uint32_t notificationId, const std::string& replyText, wl_surface* sourceSurface);
+-  void syncKeyboardInteractivity(Instance& inst) const;
++  void syncKeyboardInteractivity(Instance& inst);
+   static void clearInlineReplyFocus(Instance& inst);
+   static bool isInlineReplyInputArea(const Instance& inst, const InputArea* area);
+   static bool pointerHitsInlineReplyInput(const Instance& inst, const Node* hit);
+@@ -149,10 +197,11 @@ private:
+   void destroySurfaces();
+   void prepareFrame(Instance& inst, bool needsUpdate, bool needsLayout);
+   void buildScene(Instance& inst, uint32_t width, uint32_t height);
+-  InputArea* buildCard(
+-      Instance& outputInstance, const PopupEntry& entry, Node** outCardContent, Node** outCardForeground,
+-      ProgressBar** outProgress, Node** outActionsRow, Node** outInlineReplyRow, Input** outInlineReplyInput
+-  );
++  InputArea* buildCard(Instance& outputInstance, const PopupEntry& entry, Instance::CardState& cs);
++  // Shows what the pointer or reply mode reveals and resizes the card to fit.
++  void applyCardChrome(Instance& inst, Instance::CardState& cs, const PopupEntry& entry);
++  void reflowInstanceCards(Instance& inst);
++  void syncCardChrome(uint32_t notificationId);
+   void applyCardReveal(Instance::CardState& cs, float reveal, float y, float cardHeight) const;
+   float cardReveal(const Instance::CardState& cs, float cardHeight) const;
+   void addCardToInstance(Instance& inst, std::size_t entryIndex, bool fromSceneRebuild = false);
+@@ -214,6 +263,9 @@ private:
+   HttpClient* m_httpClient = nullptr;
+ 
+   std::vector<PopupEntry> m_entries;
++  std::unordered_map<std::string, uint32_t> m_expandedStacks; // group key -> its newest banner so far
++  std::function<bool()> m_suppressed;
++  float m_reservedTop = 0.0F;
+   std::vector<Notification> m_pendingAdds;
+   bool m_pendingAddsScheduled = false;
+   std::vector<std::unique_ptr<Instance>> m_instances;

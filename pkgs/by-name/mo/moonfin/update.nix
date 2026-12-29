@@ -5,14 +5,12 @@
   nix,
   cacert,
   path,
-  git,
 }:
 writeShellApplication {
   name = "update-moonfin";
   runtimeInputs = [
-    (python3.withPackages (p: [ p.pyyaml ]))
+    python3
     nix
-    git
   ];
   runtimeEnv = {
     SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";

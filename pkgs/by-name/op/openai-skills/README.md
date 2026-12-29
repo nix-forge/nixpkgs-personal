@@ -1,7 +1,7 @@
 # openai-skills
 
-The package installs selected skills below `share/agent-skills`. Its directory
-can be copied and instantiated with upstream Nixpkgs using
+The package installs selected skills below `share/skills/openai-skills`.
+Its directory can be copied and instantiated with upstream Nixpkgs using
 `pkgs.callPackage ./package.nix { }`.
 
 ```nix

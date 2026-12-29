@@ -3,7 +3,7 @@
 # shellcheck disable=SC2154
 runHook preInstall
 
-skill_root="$out/share/agent-skills"
+skill_root="$out/share/skills/@pname@"
 mkdir -p "$skill_root"
 install -Dm644 "$src/LICENSE" "$out/share/doc/@pname@/LICENSE"
 while IFS= read -r -d "" skill_file; do

@@ -1,0 +1,285 @@
+diff --git a/data/resources/ui/widgets/stack_sidebar_item.ui b/data/resources/ui/widgets/stack_sidebar_item.ui
+index 3a334e6e6d22..1d4247854764 100644
+--- a/data/resources/ui/widgets/stack_sidebar_item.ui
++++ b/data/resources/ui/widgets/stack_sidebar_item.ui
+@@ -4,9 +4,9 @@
+     <style>
+       <class name="sidebar-item"/>
+     </style>
+-    <property name="margin-top">12</property>
++    <property name="margin-top">8</property>
+     <property name="has-tooltip">true</property>
+-    <property name="margin-bottom">12</property>
++    <property name="margin-bottom">8</property>
+     <property name="margin-start">8</property>
+     <property name="margin-end">8</property>
+     <property name="child">
+@@ -67,28 +67,13 @@
+               </object>
+             </child>
+             <child>
+-              <object class="GtkOverlay" id="graph_page">
+-                <property name="child">
+-                  <object class="ResGraph" id="graph">
+-                    <style>
+-                      <class name="small-graph"/>
+-                    </style>
+-                    <property name="overflow">hidden</property>
+-                    <property name="height-request">80</property>
+-                  </object>
+-                </property>
+-                <style>
+-                  <class name="small-graph"/>
+-                </style>
+-                <property name="overflow">hidden</property>
+-                <property name="height-request">80</property>
+-                <child type="overlay">
++              <object class="GtkBox" id="graph_page">
++                <property name="orientation">vertical</property>
++                <property name="spacing">6</property>
++                <child>
+                   <object class="GtkFlowBox" id="usage_label_graph">
+                     <property name="halign">start</property>
+                     <property name="valign">start</property>
+-                    <property name="margin-end">8</property>
+-                    <property name="margin-start">8</property>
+-                    <property name="margin-top">6</property>
+                     <property name="column-spacing">12</property>
+                     <property name="row-spacing">4</property>
+                     <property name="orientation">horizontal</property>
+@@ -102,6 +87,15 @@
+                     </style>
+                   </object>
+                 </child>
++                <child>
++                  <object class="ResGraph" id="graph">
++                    <style>
++                      <class name="small-graph"/>
++                    </style>
++                    <property name="overflow">hidden</property>
++                    <property name="height-request">32</property>
++                  </object>
++                </child>
+               </object>
+             </child>
+             <child>
+diff --git a/src/ui/pages/battery.rs b/src/ui/pages/battery.rs
+index e7d40dc15d89..7a00755194a4 100644
+--- a/src/ui/pages/battery.rs
++++ b/src/ui/pages/battery.rs
+@@ -170,7 +170,7 @@ impl Default for ResBattery {
+ }
+ 
+ impl ResBattery {
+-    const MAIN_GRAPH_COLOR: [u8; 3] = [0x33, 0xd1, 0x7a];
++    const MAIN_GRAPH_COLOR: [u8; 3] = [0x5f, 0xd0, 0x8a];
+ 
+     pub fn new() -> Self {
+         trace!("Creating ResBattery GObject…");
+@@ -218,7 +218,7 @@ impl ResBattery {
+         );
+ 
+         imp.power_usage.set_title_label(&i18n("Power Usage"));
+-        imp.power_usage.graph().set_graph_color(0x26, 0xa2, 0x69);
++        imp.power_usage.graph().set_graph_color(0x4e, 0xab, 0x71);
+         imp.power_usage.graph().set_locked_max_y(None);
+ 
+         imp.charge_cycles.set_subtitle(
+diff --git a/src/ui/pages/cpu.rs b/src/ui/pages/cpu.rs
+index e0f3ed86ec25..20e51a90a0ec 100644
+--- a/src/ui/pages/cpu.rs
++++ b/src/ui/pages/cpu.rs
+@@ -199,7 +199,7 @@ impl Default for ResCPU {
+ }
+ 
+ impl ResCPU {
+-    const MAIN_GRAPH_COLOR: [u8; 3] = [0x35, 0x84, 0xe4];
++    const MAIN_GRAPH_COLOR: [u8; 3] = [0x4d, 0xa3, 0xff];
+ 
+     pub fn new() -> Self {
+         trace!("Creating ResCPU GObject…");
+@@ -261,7 +261,7 @@ impl ResCPU {
+             thread_box.set_title_label(&i18n("N/A"));
+             thread_box.graph().set_css_classes(&["small-graph"]);
+             thread_box.graph().set_height_request(72);
+-            thread_box.graph().set_graph_color(28, 113, 216);
++            thread_box.graph().set_graph_color(0x3f, 0x86, 0xd1);
+             let flow_box_chld = FlowBoxChild::builder()
+                 .child(&thread_box)
+                 .css_classes(vec!["tile", "card"])
+@@ -272,7 +272,7 @@ impl ResCPU {
+         }
+ 
+         imp.temperature.set_title_label(&i18n("Temperature"));
+-        imp.temperature.graph().set_graph_color(0x1a, 0x5f, 0xb4);
++        imp.temperature.graph().set_graph_color(0x3f, 0x86, 0xd1);
+         imp.temperature.graph().set_locked_max_y(None);
+ 
+         imp.max_speed.set_subtitle(
+diff --git a/src/ui/pages/drive.rs b/src/ui/pages/drive.rs
+index 8bfdef7710ad..91a150ae498d 100644
+--- a/src/ui/pages/drive.rs
++++ b/src/ui/pages/drive.rs
+@@ -199,7 +199,7 @@ impl Default for ResDrive {
+ }
+ 
+ impl ResDrive {
+-    const MAIN_GRAPH_COLOR: [u8; 3] = [0xff, 0x78, 0x00];
++    const MAIN_GRAPH_COLOR: [u8; 3] = [0xff, 0xb0, 0x4d];
+     const SECTOR_SIZE: usize = 512;
+ 
+     pub fn new() -> Self {
+@@ -243,11 +243,11 @@ impl ResDrive {
+         );
+ 
+         imp.read_speed.set_title_label(&i18n("Read Speed"));
+-        imp.read_speed.graph().set_graph_color(0xe6, 0x61, 0x00);
++        imp.read_speed.graph().set_graph_color(0xd1, 0x90, 0x3f);
+         imp.read_speed.graph().set_locked_max_y(None);
+ 
+         imp.write_speed.set_title_label(&i18n("Write Speed"));
+-        imp.write_speed.graph().set_graph_color(0xc6, 0x46, 0x00);
++        imp.write_speed.graph().set_graph_color(0xd1, 0x90, 0x3f);
+         imp.write_speed.graph().set_locked_max_y(None);
+ 
+         imp.drive_type.set_subtitle(&drive.drive_type.to_string());
+diff --git a/src/ui/pages/gpu.rs b/src/ui/pages/gpu.rs
+index 716c85a0a79e..feaf70b9fbb1 100644
+--- a/src/ui/pages/gpu.rs
++++ b/src/ui/pages/gpu.rs
+@@ -189,7 +189,7 @@ impl Default for ResGPU {
+ }
+ 
+ impl ResGPU {
+-    const MAIN_GRAPH_COLOR: [u8; 3] = [0xed, 0x33, 0x3b];
++    const MAIN_GRAPH_COLOR: [u8; 3] = [0xff, 0x7a, 0x93];
+ 
+     pub fn new() -> Self {
+         trace!("Creating ResGPU GObject…");
+@@ -225,24 +225,24 @@ impl ResGPU {
+             .set_title_label(&i18n("Video Encoder/Decoder Usage"));
+         imp.encode_decode_combined_usage
+             .graph()
+-            .set_graph_color(0xe0, 0x1b, 0x24);
++            .set_graph_color(0xd1, 0x64, 0x79);
+ 
+         imp.encode_decode_usage
+             .set_start_title_label(&i18n("Video Encoder Usage"));
+         imp.encode_decode_usage
+             .start_graph()
+-            .set_graph_color(0xe0, 0x1b, 0x24);
++            .set_graph_color(0xd1, 0x64, 0x79);
+         imp.encode_decode_usage
+             .set_end_title_label(&i18n("Video Decoder Usage"));
+         imp.encode_decode_usage
+             .end_graph()
+-            .set_graph_color(0xe0, 0x1b, 0x24);
++            .set_graph_color(0xd1, 0x64, 0x79);
+ 
+         imp.vram_usage.set_title_label(&i18n("Video Memory Usage"));
+-        imp.vram_usage.graph().set_graph_color(0xc0, 0x1c, 0x28);
++        imp.vram_usage.graph().set_graph_color(0xd1, 0x64, 0x79);
+ 
+         imp.temperature.set_title_label(&i18n("Temperature"));
+-        imp.temperature.graph().set_graph_color(0xa5, 0x1d, 0x2d);
++        imp.temperature.graph().set_graph_color(0xd1, 0x64, 0x79);
+         imp.temperature.graph().set_locked_max_y(None);
+ 
+         imp.manufacturer.set_subtitle(
+diff --git a/src/ui/pages/memory.rs b/src/ui/pages/memory.rs
+index 53cac9650013..d7f3929182d7 100644
+--- a/src/ui/pages/memory.rs
++++ b/src/ui/pages/memory.rs
+@@ -171,7 +171,7 @@ impl Default for ResMemory {
+ }
+ 
+ impl ResMemory {
+-    const MAIN_GRAPH_COLOR: [u8; 3] = [0xc5, 0x2f, 0x90];
++    const MAIN_GRAPH_COLOR: [u8; 3] = [0xb9, 0x8c, 0xff];
+ 
+     pub fn new() -> Self {
+         trace!("Creating ResMemory GObject…");
+@@ -196,7 +196,7 @@ impl ResMemory {
+             Self::MAIN_GRAPH_COLOR[2],
+         );
+         imp.swap.set_title_label(&i18n("Swap"));
+-        imp.swap.graph().set_graph_color(0x94, 0x29, 0x7c);
++        imp.swap.graph().set_graph_color(0x98, 0x73, 0xd1);
+ 
+         if let Ok(memory_devices) = MemoryDevice::get() {
+             self.setup_properties(memory_devices);
+diff --git a/src/ui/pages/network.rs b/src/ui/pages/network.rs
+index 29c0f73b9bc8..882f8691d9c7 100644
+--- a/src/ui/pages/network.rs
++++ b/src/ui/pages/network.rs
+@@ -204,7 +204,7 @@ impl ResNetwork {
+     // which graphs the sum of send+recv.
+     // This does not make much sense, but we probably can't do something
+     // like separate send/receive lines without some refactoring to ResGraph.
+-    const MAIN_GRAPH_COLOR: [u8; 3] = [0x25, 0x9a, 0xab];
++    const MAIN_GRAPH_COLOR: [u8; 3] = [0x5e, 0xd3, 0xd6];
+ 
+     pub fn new() -> Self {
+         trace!("Creating ResNetwork GObject…");
+@@ -240,11 +240,11 @@ impl ResNetwork {
+         imp.set_tab_name(&i18n(network_interface.interface_type.to_string()));
+ 
+         imp.receiving.set_title_label(&i18n("Receiving"));
+-        imp.receiving.graph().set_graph_color(0x34, 0xab, 0xaf);
++        imp.receiving.graph().set_graph_color(0x4d, 0xad, 0xaf);
+         imp.receiving.graph().set_locked_max_y(None);
+ 
+         imp.sending.set_title_label(&i18n("Sending"));
+-        imp.sending.graph().set_graph_color(0x20, 0x81, 0x8f);
++        imp.sending.graph().set_graph_color(0x4d, 0xad, 0xaf);
+         imp.sending.graph().set_locked_max_y(None);
+ 
+         imp.manufacturer.set_subtitle(
+diff --git a/src/ui/pages/npu.rs b/src/ui/pages/npu.rs
+index 59358bba8b07..a83cfb20c23d 100644
+--- a/src/ui/pages/npu.rs
++++ b/src/ui/pages/npu.rs
+@@ -182,7 +182,7 @@ impl Default for ResNPU {
+ }
+ 
+ impl ResNPU {
+-    const MAIN_GRAPH_COLOR: [u8; 3] = [0xb5, 0x27, 0xe3];
++    const MAIN_GRAPH_COLOR: [u8; 3] = [0x8f, 0x8c, 0xff];
+ 
+     pub fn new() -> Self {
+         trace!("Creating ResNPU GObject…");
+@@ -215,10 +215,10 @@ impl ResNPU {
+         );
+ 
+         imp.memory_usage.set_title_label(&i18n("Memory Usage"));
+-        imp.memory_usage.graph().set_graph_color(0x9e, 0x1c, 0xcc);
++        imp.memory_usage.graph().set_graph_color(0x75, 0x73, 0xd1);
+ 
+         imp.temperature.set_title_label(&i18n("Temperature"));
+-        imp.temperature.graph().set_graph_color(0x83, 0x1c, 0xac);
++        imp.temperature.graph().set_graph_color(0x75, 0x73, 0xd1);
+         imp.temperature.graph().set_locked_max_y(None);
+ 
+         imp.manufacturer.set_subtitle(
+diff --git a/src/ui/widgets/stack_sidebar_item.rs b/src/ui/widgets/stack_sidebar_item.rs
+index 845ef93e9de3..c47fb3c68766 100644
+--- a/src/ui/widgets/stack_sidebar_item.rs
++++ b/src/ui/widgets/stack_sidebar_item.rs
+@@ -67,7 +67,7 @@ mod imp {
+         #[template_child]
+         pub no_meter_page: TemplateChild<gtk::Box>,
+         #[template_child]
+-        pub graph_page: TemplateChild<gtk::Overlay>,
++        pub graph_page: TemplateChild<gtk::Box>,
+         #[template_child]
+         pub graph: TemplateChild<ResGraph>,
+         #[template_child]
+@@ -416,7 +416,7 @@ impl ResStackSidebarItem {
+         this.imp()
+             .graph
+             .set_locked_max_y(locked_max_y.then_some(1.0));
+-        this.imp().graph.set_height_request(64);
++        this.imp().graph.set_height_request(32);
+ 
+         this.imp().detail_label.set_visible(!detail.is_empty());
+ 

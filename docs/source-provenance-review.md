@@ -13,10 +13,10 @@ or generated in the derivation.
 
 | Current treatment | Packages | Reason |
 | --- | --- | --- |
-| Built from source, sometimes with binary dependencies | `audiomuse-ai`, `bibata-cursors-hyprcursor`, `finder-favorites`, `grimblast-region`, `jellyfin-plugin-intro-skipper`, `jellyfin-plugin-moonbase`, `jellyfin-plugin-subtitle-extract`, `maintainerr`, `moonfin` (Linux), `msdl-cli`, `mutant-standard-emoji`, `navidrome-plugin-audiomuseai-personal`, `nd-lyrics`, `noctalia-greeter-personal`, `noctalia-personal`, `ocr-capture`, `psscriptanalyzer`, `steam-cef-scale-override`, `vorssaint`, `wardrowbe-backend`, `wardrowbe-frontend` | The recipe compiles or transforms the package's own code from pinned source. See the retained inputs below; the classification does not imply that every dependency is compiled locally. |
+| Built from source, sometimes with binary dependencies | `audiomuse-ai`, `bibata-cursors-hyprcursor`, `grimblast-region`, `jellyfin-plugin-intro-skipper`, `jellyfin-plugin-moonbase`, `jellyfin-plugin-subtitle-extract`, `msdl-cli`, `mutant-standard-emoji`, `navidrome-plugin-audiomuseai-personal`, `nd-lyrics`, `noctalia-greeter-personal`, `ocr-capture`, `psscriptanalyzer`, `steam-cef-scale-override`, `vorssaint`, `wardrowbe-backend`, `wardrowbe-frontend` | The recipe compiles or transforms the package's own code from pinned source. See the retained inputs below; the classification does not imply that every dependency is compiled locally. |
 | Source text or vector assets | `anthropic-skills`, `mattpocock-skills`, `noctalia-dark-app-icons`, `openai-skills`, `pstack-skills` | The deliverable is source text or SVG data; compilation would add no value. |
 | Font binaries or distribution assets | `apple-color-emoji`, `apple-fonts`, `emojione-legacy`, `firefox-emoji`, `google-fonts-design`, `mplus-outline-fonts-compatible`, `ttf-ms-win11-auto`, `twemoji-color-font-optional` | These recipes select, repair, or install particular distributed fonts. Rebuilding historical or vendor fonts could change glyphs and family metadata; Apple and Microsoft inputs also have source and licensing limits. [Nixpkgs uses the prebuilt Twemoji font](https://github.com/NixOS/nixpkgs/blob/44a91898084f46797b5fac650c7e8c9ac38c43d4/pkgs/by-name/tw/twemoji-color-font/package.nix) because its source build takes about 1.5 hours on Hydra. |
-| Vendor application or patched vendor runtime | `bitwarden-desktop-bin`, `libreoffice`, `linearmouse`, `microsoft-teams`, `moonfin` (macOS), `spotify-spotx`, `steam`, `wootility-bin` | Several are closed-source. `bitwarden-desktop-bin`, `libreoffice`, `linearmouse`, `moonfin`, and `remindctl` publish source, but the macOS variants preserve signed vendor bundles. `spotify-spotx` patches a vendor Spotify installation. |
+| Vendor application or patched vendor runtime | `bitwarden-desktop-bin`, `libreoffice`, `linearmouse`, `microsoft-teams`, `moonfin`, `spotify-spotx`, `steam`, `wootility-bin` | Several are closed-source. `bitwarden-desktop-bin`, `libreoffice`, `linearmouse`, `moonfin`, and `remindctl` publish source, but the macOS variants preserve signed vendor bundles. `spotify-spotx` patches a vendor Spotify installation. |
 
 The `nd-lyrics` release archive was replaced by a Rust/WASI source build. The
 `jellyfin-plugin-subtitle-extract` release assembly was replaced by a .NET 10
@@ -73,7 +73,6 @@ Other prebuilt inputs found inside nominally source-built packages:
 | --- | --- | --- |
 | `psscriptanalyzer` | Pluralize.NET NuGet assembly and Gallery help XML | The analyzer and built-in rules compile from tagged source. Pluralize.NET remains a pinned third-party .NET dependency; the Gallery contributes only generated help text. |
 | `jellyfin-plugin-moonbase` | SharpCompress NuGet assembly, Flutter engine WebAssembly, fonts, and other web assets | The server and Dart app compile from source. The pinned NuGet and Flutter dependency graphs retain these upstream assets; the package declares mixed provenance and preserves Flutter's notices. |
-| `moonfin` (Linux) | Flutter native engine, fonts, and WebAssembly assets | The app and native plugins compile from source; the Flutter SDK supplies its engine. Nixpkgs builds the linked PDFium library from source. |
 | `wardrowbe-backend` | ONNX Runtime Python dependency | The current pinned Nixpkgs `onnxruntime` recipe builds a wheel from a GitHub source checkout. The earlier manylinux-wheel classification no longer applies. Wardrowbe's install check imports ONNX Runtime and verifies its CPU provider on x86-64 Linux. |
 | `audiomuse-ai` | Downloaded model weights | The weights are trained data, not a reproducible output of compiling the application source. The package records their hashes and `binaryBytecode` provenance separately. |
 | `anthropic-skills`, `openai-skills` | Bundled font files | Source-text catalogs also contain font binaries; their package metadata already declares both provenance kinds. |
@@ -97,7 +96,7 @@ The vendor application decisions are package-specific:
 | `libreoffice` | [Nixpkgs builds LibreOffice from source on Linux](https://github.com/NixOS/nixpkgs/blob/44a91898084f46797b5fac650c7e8c9ac38c43d4/pkgs/applications/office/libreoffice/default.nix), but that recipe declares Linux platforms. This package serves the signed macOS bundle, which needs a separate Darwin build and signing workflow. |
 | `linearmouse` | Source is public, but its macOS Accessibility identity must remain stable; retain the vendor-signed app until a native signing and permission test is available. |
 | `microsoft-teams` | The installed desktop application is a proprietary vendor release. |
-| `moonfin` | Linux builds the tagged source using Flutter 3.47 and the exact 2.6.0 dependency lock; the Flutter engine and bundled assets remain binary inputs. The macOS app retains its signed vendor bundle. |
+| `moonfin` | The macOS app retains its signed vendor bundle. Linux uses the Nixpkgs package, which builds the same release from source. |
 | `remindctl` | Swift source is public, but Reminders authorization is tied to the executable's signing identity; keep the signed release until native permission checks pass. |
 | `spotify-spotx` | SpotX modifies the proprietary Spotify app; building the patcher does not supply the Spotify client source. |
 | `steam` | The client is a proprietary vendor release. |
@@ -135,6 +134,9 @@ rebuilt by this repository.
 
 ## REA review, 2026-10-13
 
+This review records the former personal recipe. The Nixpkgs migration uses
+[Nixpkgs PR #601512](https://github.com/NixOS/nixpkgs/pull/601512).
+
 `rea` compiles its TypeScript application, matching native PTY addon, and Darwin
 Swift helpers from pinned public source. Its unchanged locked EVMole dependency
 includes precompiled WASM, so the recipe declares `fromSource` and
@@ -148,15 +150,11 @@ skill output decision, licenses, and Darwin helper requirements.
 
 ## Crafting Apps source inputs
 
-The personal collection retains only `craft-launcher`, `designcraft`,
-`effectcraft`, `figcraft` and `filmcraft`: no matching Nixpkgs recipes are
-available for these applications. They compile their executables from pinned
-Rust sources with locked offline Cargo dependencies. Their retained binary
-font inputs preserve the upstream notices and source-provenance metadata.
-`craft-fonts` installs the reviewed font collection and is retained separately.
+The personal recipes for Craft Launcher, DesignCraft, FigCraft, and
+`craft-fonts` are retired. Their source and font provenance was recorded in
+the reviews above.
 
-The nine applications now available in Nixpkgs are no longer personal package
-outputs. Consumers select upstream CadCraft, DeckCraft, GridCraft, LightCraft,
-PdfCraft, PhotoCraft, SoundCraft, VectorCraft and WordCraft. Their former local
+Upstream Nixpkgs supplies CadCraft, DeckCraft, EffectCraft, FilmCraft, GridCraft,
+LightCraft, PdfCraft, PhotoCraft, SoundCraft, VectorCraft and WordCraft. Their former local
 application patches and package-specific tests are retired with those recipes.
 Upstream build and runtime verification belongs to the consuming configuration.

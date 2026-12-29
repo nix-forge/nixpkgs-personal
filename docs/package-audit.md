@@ -65,7 +65,6 @@ claim macOS builds or GUI tests were run from the Linux review host.
 | `bitwarden-desktop-bin` | macOS ARM64 | Local Python updater | Package installation checks |
 | `claude-desktop` | macOS ARM64 | Local Python updater | Package installation checks |
 | `emojione-legacy` | macOS ARM64, Linux ARM64, Linux x64 | Manual review | Package installation checks |
-| `finder-favorites` | macOS ARM64 | Manual review | Native compiler, unit, self-test and install checks |
 | `firefox-emoji` | macOS ARM64, Linux ARM64, Linux x64 | Manual review | Package installation checks |
 | `google-fonts-design` | macOS ARM64, Linux ARM64, Linux x64 | Manual review | Family exclusion and license retention checks during installation |
 | `libreoffice` | macOS ARM64 | Local Python updater | Package installation checks |
@@ -74,9 +73,9 @@ claim macOS builds or GUI tests were run from the Linux review host.
 | `microsoft-teams` | macOS ARM64 | Local Python updater | Package installation checks |
 | `mplus-outline-fonts-compatible` | macOS ARM64, Linux ARM64, Linux x64 | Manual review | Remaining font files and excluded-file/policy checks |
 | `mutant-standard-emoji` | macOS ARM64, Linux ARM64, Linux x64 | Manual review | Complete artwork encoding and shaping checks |
+| `noctalia-application-symbols` | Linux ARM64, Linux x64 | Manual review | Package installation checks |
 | `noctalia-dark-app-icons` | Linux ARM64, Linux x64 | Manual review | Package installation checks |
-| `noctalia-personal` | Linux ARM64, Linux x64 | Manual review | C++ bar-icon policy test and pinned upstream build |
-| `ocr-capture` | macOS ARM64 | Manual review | Native compiler, unit, self-test and install checks |
+| `ocr-capture` | macOS ARM64 | Manual review | Native Swift build with warnings as errors |
 | `openai-skills` | macOS ARM64, Linux ARM64, Linux x64 | Local Python updater | Package installation checks |
 | `pstack-skills` | macOS ARM64, Linux ARM64, Linux x64 | Local Python updater | Package installation checks |
 | `remindctl` | macOS ARM64 | Local Python updater | Package installation checks |
@@ -165,7 +164,6 @@ classifications, not an audit of every dependency's copyright notices.
 | `bitwarden-desktop-bin` | GPL-3.0-only | No | Native binary |
 | `claude-desktop` | unfree | Yes | Native binary |
 | `emojione-legacy` | MIT, CC-BY-4.0 | No | Font binary |
-| `finder-favorites` | MIT | No | Source |
 | `firefox-emoji` | Apache-2.0, CC-BY-4.0 | No | Font binary |
 | `google-fonts-design` | Apache-2.0, OFL-1.1, Ubuntu-font-1.0 | No | Font binary |
 | `libreoffice` | MPL-2.0 | No | Native binary |
@@ -174,8 +172,8 @@ classifications, not an audit of every dependency's copyright notices.
 | `microsoft-teams` | unfree | Yes | Native binary |
 | `mplus-outline-fonts-compatible` | OFL-1.1 | No | Font binary |
 | `mutant-standard-emoji` | CC-BY-NC-SA-4.0 | Yes | Source |
-| `noctalia-dark-app-icons` | CC-BY-SA-4.0, GPL-3.0-only | No | Source |
-| `noctalia-personal` | MIT, Apache-2.0 | No | Source |
+| `noctalia-application-symbols` | MIT, MPL-2.0 | No | Source |
+| `noctalia-dark-app-icons` | CC-BY-4.0, CC-BY-SA-4.0, CC0-1.0, GPL-3.0-only, MIT, MPL-2.0 | No | Source |
 | `ocr-capture` | MIT | No | Source |
 | `openai-skills` | Apache-2.0, MIT (default); unfree Figma opt-in | Only restricted selections | Source |
 | `pstack-skills` | MIT | No | Source |

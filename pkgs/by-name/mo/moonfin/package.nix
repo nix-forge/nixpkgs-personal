@@ -1,16 +1,42 @@
+# The signed macOS app. Nixpkgs builds Moonfin from source on Linux.
 {
   callPackage,
+  _7zz,
   fetchurl,
   lib,
-  stdenv,
+  stdenvNoCC,
 }:
 let
   source = import ./source.nix;
+in
+stdenvNoCC.mkDerivation {
+  pname = "moonfin";
+  inherit (source) version;
+  src = fetchurl { inherit (source) url hash; };
+
+  nativeBuildInputs = [ _7zz ];
+  strictDeps = true;
+  dontPatch = true;
+  dontConfigure = true;
+  dontBuild = true;
+  # Keep the upstream signature intact for macOS Gatekeeper and Keychain.
+  dontFixup = true;
+
+  unpackPhase = builtins.readFile ./scripts/darwin-unpack-phase.sh;
+
+  installPhase = builtins.readFile ./scripts/darwin-install-phase.sh;
+
+  passthru.updateScript = [
+    (lib.getExe (callPackage ./update.nix { }))
+    "--source-directory"
+    (builtins.unsafeDiscardStringContext (toString ./.))
+  ];
+
   meta = {
     description = "Jellyfin and Emby client with Seerr discovery and requests";
     homepage = "https://github.com/Moonfin-Client/Moonfin-Core";
-    changelog = "https://github.com/Moonfin-Client/Moonfin-Core/releases/tag/${source.releaseTag}";
-    # The source tree also bundles OFL fonts and the MIT/BSD archive runtime.
+    changelog = "https://github.com/Moonfin-Client/Moonfin-Core/releases/tag/${source.version}";
+    # The app also bundles OFL fonts and the MIT/BSD archive runtime.
     license = [
       lib.licenses.gpl2Plus
       lib.licenses.ofl
@@ -18,31 +44,10 @@ let
       lib.licenses.bsd3
     ];
     mainProgram = "moonfin";
-    platforms = [
-      "x86_64-linux"
-      "aarch64-darwin"
-    ];
-    sourceProvenance =
-      if stdenv.hostPlatform.isDarwin then
-        [ lib.sourceTypes.binaryNativeCode ]
-      else
-        with lib.sourceTypes;
-        [
-          fromSource
-          binaryNativeCode
-          binaryBytecode
-        ];
+    platforms = [ "aarch64-darwin" ];
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
   }
   // lib.optionalAttrs (
-    stdenv.hostPlatform.isDarwin && lib.versionAtLeast (lib.versions.majorMinor lib.version) "26.11"
+    stdenvNoCC.hostPlatform.isDarwin && lib.versionAtLeast (lib.versions.majorMinor lib.version) "26.11"
   ) { mainDarwinApp = "Moonfin.app"; };
-in
-if stdenv.hostPlatform.isDarwin then
-  callPackage ./darwin.nix {
-    pname = "moonfin";
-    inherit (source) version;
-    src = fetchurl source.sources.aarch64-darwin;
-    inherit meta;
-  }
-else
-  callPackage ./linux.nix { inherit meta; }
+}

@@ -28,6 +28,12 @@ let
   entitlements = writeText "spotify-spotx-entitlements.plist" (
     builtins.readFile ./entitlements.plist
   );
+  helperEntitlements = writeText "spotify-spotx-helper-entitlements.plist" (
+    builtins.readFile ./helper-entitlements.plist
+  );
+  helperJitEntitlements = writeText "spotify-spotx-helper-jit-entitlements.plist" (
+    builtins.readFile ./helper-jit-entitlements.plist
+  );
 in
 stdenvNoCC.mkDerivation {
   pname = "spotify-spotx";
@@ -78,7 +84,7 @@ stdenvNoCC.mkDerivation {
     source ${
       replaceVars ./scripts/darwin-sign-bundle.sh {
         rcodesign = lib.getExe rcodesign;
-        inherit entitlements;
+        inherit entitlements helperEntitlements helperJitEntitlements;
       }
     }
   '';

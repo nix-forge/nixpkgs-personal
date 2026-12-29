@@ -117,9 +117,10 @@ python313Packages.buildPythonApplication (_finalAttrs: {
 
   src = appSourcePath;
 
-  strictDeps = true;
   format = "other";
   dontBuild = true;
+  # Upstream is an application tree without Python distribution metadata.
+  dontCheckPythonMetadata = true;
   # The executables are makeWrapper shell launchers around the composed Python
   # environment, not Python scripts for the Python hook to rewrite.
   dontWrapPythonPrograms = true;

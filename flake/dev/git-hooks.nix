@@ -105,7 +105,16 @@
           check-symlinks.enable = true;
           detect-private-keys.enable = true;
           check-case-conflicts.enable = true;
-          check-added-large-files.enable = true;
+          check-added-large-files = {
+            enable = true;
+            # Xcode's compiled icon catalog lets Nix package the app hermetically.
+            # Reviewed Noctalia patches carry one shell area each.
+            excludes = [
+              "^pkgs/by-name/cl/classic-mouse-scroll/compiled-app-icon[.]tar[.]xz$"
+              "^pkgs/by-name/vo/vorssaint/compiled-icons/Assets[.]car$"
+              "^pkgs/by-name/no/noctalia-compact-controls/(settings|control-center|panels)[.]patch$"
+            ];
+          };
           check-executables-have-shebangs.enable = true;
           check-shebang-scripts-are-executable = {
             enable = true;
@@ -122,6 +131,8 @@
           check-yaml.enable = true;
           editorconfig-checker = {
             enable = true;
+            # Xcode's compiled asset catalogs are binary.
+            excludes = [ "\\.car$" ];
           };
           typos = {
             enable = true;

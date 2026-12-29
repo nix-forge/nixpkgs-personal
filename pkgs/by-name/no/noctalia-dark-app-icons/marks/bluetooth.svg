@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bluetooth-mark" x2="0" y2="1">
+      <stop stop-color="#d6ecff"/>
+      <stop offset="1" stop-color="#7fb8fc"/>
+    </linearGradient>
+  </defs>
+  <path d="M36 37l51 48-23 21V22l23 21-51 48" fill="none" stroke="url(#bluetooth-mark)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

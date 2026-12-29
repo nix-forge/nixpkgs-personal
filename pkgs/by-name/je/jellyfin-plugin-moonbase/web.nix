@@ -24,7 +24,6 @@ flutter347.buildFlutterApplication {
   # native apps; the web target only needs the unmodified package source.
   customSourceBuilders.sqlite3_flutter_libs = { src, ... }: src;
   targetFlutterPlatform = "web";
-  strictDeps = true;
   # Flutter's WASM build also emits a JavaScript fallback. Compile it first so
   # the two large compilers do not run concurrently under bounded builders.
   preBuild = ''

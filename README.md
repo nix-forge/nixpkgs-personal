@@ -145,12 +145,6 @@ and the reviewed source update policy.
 nix build .#noctalia-dark-app-icons
 ```
 
-`noctalia-personal` builds the pinned upstream shell with configurable symbolic
-bar icons and exact tray icon lookup. Symbolic artwork follows the bar's
-foreground color; dock artwork continues to use the icon theme. See its
-[package notes](pkgs/by-name/no/noctalia-personal/README.md) for the patch scope
-and source update checks.
-
 ## Optional emoji fonts
 
 `firefox-emoji` 1.7.9 and `emojione-legacy` 2.2.7 are available on all three
@@ -222,36 +216,21 @@ CPU emulation is separate and only needed to execute foreign target programs.
 
 See [Linux build workflow](docs/arm-cross-builds.md) for the automatic selector.
 
-## Rift on macOS
-
-`rift` compiles the pinned upstream source release and its matching CLI.
-It provides a real `Rift.app` for Home Manager to copy to a stable application
-path. The app and CLI are locally ad-hoc signed; this is not a Developer ID
-signature, and an upgrade may require Accessibility approval again.
-
-Import `inputs.nixpkgs-personal.homeManagerModules.rift`, then configure
-`programs.rift.enable = true` and `programs.rift.settings`. An overlay is optional:
-the module can instantiate its own package recipe. Home Manager owns the single
-LaunchAgent, uses the copied app, and passes an explicit configuration path.
-`programs.rift.startAtLogin = false` installs configuration without starting a
-service. Do not combine it with `rift service install` or Homebrew's service.
-
-The generated configuration is declarative. Edit Nix settings instead of saving
-from Rift's Settings UI. The module disables Overview and window previews by
-default and declares no Screen Recording grant. Window management needs macOS
-Accessibility permission. Optional capture features require a separate deliberate
-choice. Use built-in Rift key bindings with argument arrays for commands; string
-commands do not provide shell quoting or expansion.
-
-The package retains upstream unit tests. Project-authored bundle and command
-regression checks have been removed under the [testing policy](docs/testing.md).
-After copying, use macOS `codesign --verify --strict --deep` for native bundle
-verification when needed. The module remains independent of consumer hostnames,
-workspace policy, or OCR.
-
 ## Retired variants
 
 `hyprlock-personal` is retired. Select upstream `hyprlock` instead and remove
 variant-only click-submit, alignment and authentication-caption settings.
 This retires the optional UI and separate source pin; it does not claim that
 every independently tracked graphics-lifecycle issue is fixed upstream.
+
+These public outputs are also removed. Remove references to them before you
+update this input:
+
+- `rift` and `homeManagerModules.rift`
+- `rea`
+- `maintainerr`
+- `finder-favorites`
+- `noctalia-personal`
+- `craft-fonts`, `craft-launcher`, `designcraft`, `effectcraft`, `figcraft` and
+  `filmcraft`
+- `moonfin` on Linux; the macOS package remains

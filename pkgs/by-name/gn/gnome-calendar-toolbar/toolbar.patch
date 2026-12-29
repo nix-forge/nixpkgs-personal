@@ -1,0 +1,1243 @@
+diff --git a/src/gui/gcal-calendar-navigation-button.blp b/src/gui/gcal-calendar-navigation-button.blp
+index 649b5191c080..777856855f58 100644
+--- a/src/gui/gcal-calendar-navigation-button.blp
++++ b/src/gui/gcal-calendar-navigation-button.blp
+@@ -10,11 +10,18 @@ template $GcalCalendarNavigationButton: Adw.Bin {
+ 
+       child: MenuButton button {
+         popover: popover_date_chooser;
+-        label: _("_Choose Date");
+-        use-underline: true;
+         can-shrink: true;
+         tooltip-text: _("Choose a Date");
+-        always-show-arrow: true;
++
++        styles [
++          "flat",
++          "date-title",
++        ]
++
++        child: Label title_label {
++          use-markup: true;
++          ellipsize: end;
++        };
+       };
+     }
+ 
+@@ -23,12 +30,12 @@ template $GcalCalendarNavigationButton: Adw.Bin {
+ 
+       child: Label static_label {
+         styles [
+-          "heading",
++          "date-title",
+         ]
+ 
+-        label: bind button.label no-sync-create;
+-        margin-start: 9;
+-        margin-end: 9;
++        label: bind title_label.label no-sync-create;
++        use-markup: true;
++        ellipsize: end;
+       };
+     }
+ 
+diff --git a/src/gui/gcal-calendar-navigation-button.c b/src/gui/gcal-calendar-navigation-button.c
+index 7d37353a1b15..f97768bb1657 100644
+--- a/src/gui/gcal-calendar-navigation-button.c
++++ b/src/gui/gcal-calendar-navigation-button.c
+@@ -33,6 +33,7 @@ struct _GcalCalendarNavigationButton
+   gboolean active;
+ 
+   GtkMenuButton *button;
++  GtkLabel *title_label;
+   GtkStack *stack;
+ };
+ 
+@@ -48,6 +49,36 @@ enum
+ 
+ static GParamSpec *properties[N_PROPS];
+ 
++static void
++update_title (GcalCalendarNavigationButton *self)
++{
++  g_autofree gchar *month = NULL;
++  g_autofree gchar *title = NULL;
++  g_autofree gchar *markup = NULL;
++  gchar *position;
++
++  /*
++   * Translators: %OB is the month name and %Y is the year.
++   * More formats can be found on the doc:
++   * https://docs.gtk.org/glib/method.DateTime.format.html
++   */
++  title = g_date_time_format (self->active_date, _ ("%OB %Y"));
++  month = g_date_time_format (self->active_date, "%OB");
++
++  /* The month carries the weight, wherever the language puts it. */
++  position = strstr (title, month);
++  if (position)
++    {
++      g_autofree gchar *before = g_strndup (title, position - title);
++
++      markup = g_markup_printf_escaped ("%s<b>%s</b>%s", before, month, position + strlen (month));
++    }
++  else
++    markup = g_markup_escape_text (title, -1);
++
++  gtk_label_set_label (self->title_label, markup);
++}
++
+ /*
+  * GObject overrides
+  */
+@@ -98,12 +129,7 @@ gcal_calendar_navigation_button_set_property (GObject *object,
+     case PROP_ACTIVE_DATE:
+       gcal_clear_date_time (&self->active_date);
+       self->active_date = g_date_time_ref (g_value_get_boxed (value));
+-      /*
+-       * Translators: %OB is the month name and %Y is the year.
+-       * More formats can be found on the doc:
+-       * https://docs.gtk.org/glib/method.DateTime.format.html
+-       */
+-      gtk_menu_button_set_label (self->button, g_date_time_format (self->active_date, _ ("%OB %Y")));
++      update_title (self);
+       break;
+ 
+     case PROP_ACTIVE:
+@@ -144,6 +170,7 @@ gcal_calendar_navigation_button_class_init (GcalCalendarNavigationButtonClass *k
+ 
+   gtk_widget_class_bind_template_child (widget_class, GcalCalendarNavigationButton, button);
+   gtk_widget_class_bind_template_child (widget_class, GcalCalendarNavigationButton, stack);
++  gtk_widget_class_bind_template_child (widget_class, GcalCalendarNavigationButton, title_label);
+ }
+ 
+ static void
+diff --git a/src/gui/gcal-event-widget.c b/src/gui/gcal-event-widget.c
+index 06e432f33311..f2ece75d08ce 100644
+--- a/src/gui/gcal-event-widget.c
++++ b/src/gui/gcal-event-widget.c
+@@ -466,7 +466,7 @@ gcal_event_widget_update_timestamp (GcalEventWidget *self)
+       else if (gcal_context_get_time_format (context) == GCAL_TIME_FORMAT_24H)
+         timestamp_str = g_date_time_format (time, "%R");
+       else
+-        timestamp_str = g_date_time_format (time, "%I:%M %P");
++        timestamp_str = g_date_time_format (time, "%-I:%M %P");
+     }
+ 
+   gtk_widget_set_visible (self->timestamp_label, timestamp_str != NULL);
+diff --git a/src/gui/gcal-window.blp b/src/gui/gcal-window.blp
+index 8e96e84a2bbe..80a7207a9007 100644
+--- a/src/gui/gcal-window.blp
++++ b/src/gui/gcal-window.blp
+@@ -134,7 +134,8 @@ template $GcalWindow: Adw.ApplicationWindow {
+ 
+       child: Adw.OverlaySplitView split_view {
+         pin-sidebar: true;
+-        show-sidebar: false;
++        min-sidebar-width: 232;
++        max-sidebar-width: 232;
+ 
+         DropTarget drop_target {
+           actions: copy;
+@@ -149,19 +150,23 @@ template $GcalWindow: Adw.ApplicationWindow {
+ 
+         sidebar: Adw.ToolbarView {
+           [top]
+-          Adw.HeaderBar {}
++          Adw.HeaderBar {
++            show-title: false;
++          }
+ 
+           content: Box {
+             orientation: vertical;
+ 
++            $GcalCalendarList calendars_list {
++              vexpand: true;
++            }
++
+             $GcalDateChooser date_chooser {
+               split-month-year: true;
+               vexpand: false;
+               active-date: bind template.active-date no-sync-create bidirectional;
+               day-selected => $day_selected(template);
+             }
+-
+-            $GcalCalendarList calendars_list {}
+           };
+         };
+ 
+@@ -189,11 +194,16 @@ template $GcalWindow: Adw.ApplicationWindow {
+             }
+ 
+             [start]
+-            $GcalSyncIndicator sync_indicator {}
++            Button {
++              icon-name: "list-add-symbolic";
++              action-name: "win.new-event";
++              tooltip-text: C_("tooltip", "Add Event");
++            }
+ 
+-            title-widget: $GcalCalendarNavigationButton navigation_button_title {
+-              active-date: bind template.active-date no-sync-create bidirectional;
+-              active: bind split_view.show-sidebar inverted;
++            title-widget: Adw.InlineViewSwitcher view_switcher {
++              stack: views_stack;
++              display-mode: labels;
++              homogeneous: true;
+             };
+ 
+             [end]
+@@ -208,9 +218,56 @@ template $GcalWindow: Adw.ApplicationWindow {
+             $GcalSearchButton search_button {
+               tooltip-text: C_("tooltip", "Search");
+             }
++
++            [end]
++            $GcalSyncIndicator sync_indicator {}
++          }
++
++          [top]
++          Box {
++            styles [
++              "date-bar",
++            ]
++
++            $GcalCalendarNavigationButton navigation_button_title {
++              active-date: bind template.active-date no-sync-create bidirectional;
++              active: bind split_view.show-sidebar inverted;
++              hexpand: true;
++              halign: start;
++            }
++
++            Box {
++              valign: center;
++
++              styles [
++                "linked",
++                "date-buttons",
++              ]
++
++              Button previous_date_button {
++                icon-name: "go-previous-symbolic";
++                tooltip-text: bind $get_previous_date_tooltip(views_stack.visible-child-name);
++                action-name: "win.previous-date";
++              }
++
++              Button {
++                label: _("_Today");
++                use-underline: true;
++                tooltip-text: _("Go to Today");
++                action-name: "win.today";
++              }
++
++              Button next_date_button {
++                icon-name: "go-next-symbolic";
++                tooltip-text: bind $get_next_date_tooltip(views_stack.visible-child-name);
++                action-name: "win.next-date";
++              }
++            }
+           }
+ 
+           content: Adw.ViewStack views_stack {
++            // The week is wider than the narrow window that only shows the agenda.
++            hhomogeneous: false;
+             hexpand: true;
+             vexpand: true;
+             notify::visible-child => $view_changed(template) not-swapped;
+@@ -261,58 +318,6 @@ template $GcalWindow: Adw.ApplicationWindow {
+               };
+             }
+           };
+-
+-          [bottom]
+-          ActionBar {
+-            [start]
+-            Button previous_date_button {
+-              icon-name: bind $get_previous_date_icon(views_stack.visible-child);
+-              tooltip-text: bind $get_previous_date_tooltip(views_stack.visible-child-name);
+-              action-name: "win.previous-date";
+-            }
+-
+-            [start]
+-            Button next_date_button {
+-              icon-name: bind $get_next_date_icon(views_stack.visible-child);
+-              tooltip-text: bind $get_next_date_tooltip(views_stack.visible-child-name);
+-              action-name: "win.next-date";
+-            }
+-
+-            [start]
+-            Button {
+-              action-name: "win.today";
+-
+-              child: Adw.ButtonContent {
+-                label: _("_Today");
+-                use-underline: true;
+-                icon-name: "calendar-today-symbolic";
+-                can-shrink: true;
+-                tooltip-text: _("Go to Today");
+-              };
+-            }
+-
+-            [center]
+-            Adw.Bin view_switcher_bin {
+-              child: Adw.ViewSwitcher view_switcher_wide {
+-                stack: views_stack;
+-                policy: wide;
+-              };
+-            }
+-
+-            [end]
+-            Button {
+-              icon-name: "list-add-symbolic";
+-              action-name: "win.new-event";
+-              tooltip-text: C_("tooltip", "Add Event");
+-            }
+-
+-            [end]
+-            Button {
+-              icon-name: "x-office-calendar-symbolic";
+-              tooltip-text: _("Manage Calendars");
+-              action-name: "win.show-calendars";
+-            }
+-          }
+         };
+       };
+     }
+@@ -321,26 +326,24 @@ template $GcalWindow: Adw.ApplicationWindow {
+   notify::current-breakpoint => $on_breakpoint_changed(template) not-swapped;
+ 
+   Adw.Breakpoint {
+-    condition ("max-width: 1000sp")
++    condition ("max-width: 780sp")
+ 
+     setters {
+       split_view.collapsed: true;
+-      view_switcher_bin.child: view_switcher_narrow;
++      split_view.show-sidebar: false;
+     }
+   }
+ 
+   Adw.Breakpoint {
+-    condition ("max-width: 700sp")
++    condition ("max-width: 600sp")
+ 
+     setters {
+       split_view.collapsed: true;
+-      view_switcher_bin.visible: false;
++      split_view.show-sidebar: false;
++      view_switcher.visible: false;
+       previous_date_button.visible: false;
+       next_date_button.visible: false;
+-      split_view.show-sidebar: false;
+       sidebar_button.visible: false;
+-      header_bar.title-widget: null;
+-      navigation_button_title.active: false;
+       week_page.visible: false;
+       month_page.visible: false;
+       agenda_page.visible: true;
+@@ -348,15 +351,6 @@ template $GcalWindow: Adw.ApplicationWindow {
+   }
+ }
+ 
+-Adw.InlineViewSwitcher view_switcher_narrow {
+-  styles [
+-    "flat",
+-  ]
+-
+-  stack: views_stack;
+-  display-mode: icons;
+-}
+-
+ $GcalQuickAddPopover quick_add_popover {
+   edit-event => $edit_event(template) not-swapped;
+   closed => $close_new_event_widget(template) not-swapped;
+@@ -370,6 +364,11 @@ $GcalCalendarManagementDialog calendar_management {}
+ 
+ menu menu {
+   section {
++    item {
++      label: _("Manage Calendars");
++      action: "win.show-calendars";
++    }
++
+     item {
+       label: _("_Synchronize Calendars");
+       action: "app.sync";
+diff --git a/src/gui/gcal-window.c b/src/gui/gcal-window.c
+index 61fae4cea1dd..736de5db0446 100644
+--- a/src/gui/gcal-window.c
++++ b/src/gui/gcal-window.c
+@@ -226,23 +226,6 @@ focus_last_focused_widget (GcalWindow *self)
+     g_clear_weak_pointer (&self->last_focused_widget);
+ }
+ 
+-static gchar*
+-get_previous_date_icon (GcalWindow     *window,
+-                        GcalWindowView *view)
+-{
+-  switch (gcal_view_get_time_direction (GCAL_VIEW (view)))
+-    {
+-    case GTK_ORIENTATION_VERTICAL:
+-      return g_strdup ("go-up-symbolic");
+-
+-    case GTK_ORIENTATION_HORIZONTAL:
+-      return g_strdup ("go-previous-symbolic");
+-
+-    default:
+-      g_assert_not_reached ();
+-    }
+-}
+-
+ static gchar*
+ get_previous_date_tooltip (GcalWindow  *window,
+                            const gchar *view_name)
+@@ -257,23 +240,6 @@ get_previous_date_tooltip (GcalWindow  *window,
+     g_assert_not_reached ();
+ }
+ 
+-static gchar*
+-get_next_date_icon (GcalWindow     *window,
+-                    GcalWindowView *view)
+-{
+-  switch (gcal_view_get_time_direction (GCAL_VIEW (view)))
+-    {
+-    case GTK_ORIENTATION_VERTICAL:
+-      return g_strdup ("go-down-symbolic");
+-
+-    case GTK_ORIENTATION_HORIZONTAL:
+-      return g_strdup ("go-next-symbolic");
+-
+-    default:
+-      g_assert_not_reached ();
+-    }
+-}
+-
+ static gchar*
+ get_next_date_tooltip (GcalWindow  *window,
+                        const gchar *view_name)
+@@ -1420,9 +1386,7 @@ gcal_window_class_init (GcalWindowClass *klass)
+ 
+   gtk_widget_class_bind_template_callback (widget_class, on_breakpoint_changed);
+   gtk_widget_class_bind_template_callback (widget_class, view_changed);
+-  gtk_widget_class_bind_template_callback (widget_class, get_previous_date_icon);
+   gtk_widget_class_bind_template_callback (widget_class, get_previous_date_tooltip);
+-  gtk_widget_class_bind_template_callback (widget_class, get_next_date_icon);
+   gtk_widget_class_bind_template_callback (widget_class, get_next_date_tooltip);
+ 
+   /* Event creation related */
+diff --git a/src/gui/views/gcal-month-cell.blp b/src/gui/views/gcal-month-cell.blp
+index 13b909d462fc..ebf4188de55e 100644
+--- a/src/gui/views/gcal-month-cell.blp
++++ b/src/gui/views/gcal-month-cell.blp
+@@ -20,9 +20,6 @@ template $GcalMonthCell: Widget {
+       condition ("max-width: 120sp")
+ 
+       setters {
+-        weather_icon.halign: end;
+-        weather_icon.hexpand: true;
+-        weather_icon.margin-start: 6;
+         temp_label.visible: false;
+       }
+     }
+@@ -37,17 +34,10 @@ template $GcalMonthCell: Widget {
+           margin-bottom: 6;
+           margin-start: 6;
+           margin-end: 6;
+-
+-          Label day_label {
+-            styles [
+-              "day-label",
+-              "numeric",
+-            ]
+-          }
++          halign: end;
+ 
+           Image weather_icon {
+             pixel-size: 16;
+-            margin-start: 12;
+             accessible-role: presentation;
+ 
+             styles [
+@@ -61,6 +51,13 @@ template $GcalMonthCell: Widget {
+               "temp-label",
+             ]
+           }
++
++          Label day_label {
++            styles [
++              "day-label",
++              "numeric",
++            ]
++          }
+         };
+       }
+ 
+diff --git a/src/gui/views/gcal-month-cell.c b/src/gui/views/gcal-month-cell.c
+index 908ec1035b00..f7da830c0c5e 100644
+--- a/src/gui/views/gcal-month-cell.c
++++ b/src/gui/views/gcal-month-cell.c
+@@ -27,6 +27,8 @@
+ #include "gcal-utils.h"
+ #include "gcal-weather-info.h"
+ 
++#include <glib/gi18n.h>
++
+ struct _GcalMonthCell
+ {
+   GtkWidget           parent;
+@@ -129,12 +131,9 @@ update_weather (GcalMonthCell *self)
+   GcalWeatherService *weather_service;
+   GcalWeatherInfo *weather_info;
+   GDate date;
+-  gint day_of_month;
+-
+-  day_of_month = g_date_time_get_day_of_month (self->date);
+ 
+   g_date_set_dmy (&date,
+-                  day_of_month,
++                  g_date_time_get_day_of_month (self->date),
+                   g_date_time_get_month (self->date),
+                   g_date_time_get_year (self->date));
+ 
+@@ -158,25 +157,11 @@ update_weather (GcalMonthCell *self)
+ 
+       gtk_image_set_from_icon_name (self->weather_icon, icon_name);
+       gtk_label_set_text (self->temp_label, temp_str);
+-
+-      /* Use a short month name label to avoid conflicting with the weather forecast's labels */
+-      if (day_of_month == 1)
+-        {
+-          g_autofree gchar *month_name = g_date_time_format (self->date, "%b");
+-          gtk_label_set_text (self->day_label, month_name);
+-        }
+     }
+   else
+     {
+       gtk_image_clear (self->weather_icon);
+       gtk_label_set_text (self->temp_label, "");
+-
+-      /* No risk of conflicting with the weather forecast labels in their absence, use the full month name label */
+-      if (day_of_month == 1)
+-        {
+-          g_autofree gchar *month_name = g_date_time_format (self->date, "%OB");
+-          gtk_label_set_text (self->day_label, month_name);
+-        }
+     }
+ }
+ 
+@@ -364,8 +349,9 @@ gcal_month_cell_set_date (GcalMonthCell *self,
+ 
+   if (day_of_month == 1)
+     {
+-      g_autofree gchar *month_name = g_date_time_format (date, "%OB");
+-      gtk_label_set_text (self->day_label, month_name);
++      /* TRANSLATORS: the first day of a month in the month view, like "Dec 1" */
++      g_autofree gchar *first_day = g_date_time_format (date, _("%b %-e"));
++      gtk_label_set_text (self->day_label, first_day);
+       gtk_widget_add_css_class (GTK_WIDGET (self->day_label), "first-day");
+     }
+   else
+diff --git a/src/gui/views/gcal-month-view-row.c b/src/gui/views/gcal-month-view-row.c
+index 2bed977d357c..ea8bfbede7eb 100644
+--- a/src/gui/views/gcal-month-view-row.c
++++ b/src/gui/views/gcal-month-view-row.c
+@@ -19,6 +19,7 @@
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+ 
++#define MIN_WIDTH_FOR_TIMES 140
+ #define G_LOG_DOMAIN "GcalMonthViewRow"
+ 
+ #include "config.h"
+@@ -59,6 +60,9 @@ struct _GcalMonthViewRow
+ 
+   GHashTable         *layout_blocks;
+   gboolean            layout_blocks_valid;
++
++  gboolean            show_times;
++  guint               show_times_id;
+ };
+ 
+ static void          on_event_widget_activated_cb                (GcalEventWidget    *widget,
+@@ -791,7 +795,8 @@ recalculate_layout_blocks (GcalMonthViewRow *self)
+                 }
+ 
+               if (!gcal_event_get_all_day (event) && !gcal_event_is_multiday (event))
+-                gcal_event_widget_set_timestamp_policy (GCAL_EVENT_WIDGET (event_widget), GCAL_TIMESTAMP_POLICY_START);
++                gcal_event_widget_set_timestamp_policy (GCAL_EVENT_WIDGET (event_widget),
++                                                        self->show_times ? GCAL_TIMESTAMP_POLICY_START : GCAL_TIMESTAMP_POLICY_NONE);
+ 
+               block = g_new (GcalEventBlock, 1);
+               block->event_widget = g_steal_pointer (&event_widget);
+@@ -1088,6 +1093,31 @@ gcal_month_view_row_measure (GtkWidget      *widget,
+     *out_natural_baseline = -1;
+ }
+ 
++static void
++update_show_times_cb (gpointer user_data)
++{
++  GcalMonthViewRow *self = GCAL_MONTH_VIEW_ROW (user_data);
++  GHashTableIter iter;
++  gpointer event, blocks;
++
++  self->show_times_id = 0;
++
++  g_hash_table_iter_init (&iter, self->layout_blocks);
++  while (g_hash_table_iter_next (&iter, &event, &blocks))
++    {
++      if (gcal_event_get_all_day (event) || gcal_event_is_multiday (event))
++        continue;
++
++      for (guint i = 0; i < ((GPtrArray *) blocks)->len; i++)
++        {
++          GcalEventBlock *block = g_ptr_array_index ((GPtrArray *) blocks, i);
++
++          gcal_event_widget_set_timestamp_policy (GCAL_EVENT_WIDGET (block->event_widget),
++                                                  self->show_times ? GCAL_TIMESTAMP_POLICY_START : GCAL_TIMESTAMP_POLICY_NONE);
++        }
++    }
++}
++
+ static void
+ gcal_month_view_row_size_allocate (GtkWidget *widget,
+                                    gint       width,
+@@ -1101,6 +1131,14 @@ gcal_month_view_row_size_allocate (GtkWidget *widget,
+   is_ltr = gtk_widget_get_direction (widget) != GTK_TEXT_DIR_RTL;
+   cell_width = width / (float) N_WEEKDAYS;
+ 
++  /* In a narrow column the time would leave no room for the name of the event. */
++  if (self->show_times != (cell_width >= MIN_WIDTH_FOR_TIMES))
++    {
++      self->show_times = !self->show_times;
++      if (self->show_times_id == 0)
++        self->show_times_id = g_idle_add_once (update_show_times_cb, self);
++    }
++
+   /* Month cells */
+   for (guint i = 0; i < N_WEEKDAYS; i++)
+     {
+@@ -1184,6 +1222,8 @@ gcal_month_view_row_dispose (GObject *object)
+ {
+   GcalMonthViewRow *self = (GcalMonthViewRow *)object;
+ 
++  g_clear_handle_id (&self->show_times_id, g_source_remove);
++
+   for (guint i = 0; i < N_WEEKDAYS; i++)
+     g_clear_pointer (&self->day_cells[i], gtk_widget_unparent);
+ 
+@@ -1388,6 +1428,25 @@ gcal_month_view_row_set_range (GcalMonthViewRow *self,
+   GCAL_EXIT;
+ }
+ 
++/* Days outside of @month are dimmed, as the view scrolls through all of them. */
++void
++gcal_month_view_row_set_current_month (GcalMonthViewRow *self,
++                                       GDateTime        *month)
++{
++  g_return_if_fail (GCAL_IS_MONTH_VIEW_ROW (self));
++
++  for (guint i = 0; i < N_WEEKDAYS; i++)
++    {
++      GDateTime *date = gcal_month_cell_get_date (GCAL_MONTH_CELL (self->day_cells[i]));
++
++      if (g_date_time_get_month (date) == g_date_time_get_month (month) &&
++          g_date_time_get_year (date) == g_date_time_get_year (month))
++        gtk_widget_remove_css_class (self->day_cells[i], "other-month");
++      else
++        gtk_widget_add_css_class (self->day_cells[i], "other-month");
++    }
++}
++
+ void
+ gcal_month_view_row_set_model (GcalMonthViewRow *self,
+                                GListModel       *model)
+diff --git a/src/gui/views/gcal-month-view-row.h b/src/gui/views/gcal-month-view-row.h
+index c3112f2724ce..6aed93328f49 100644
+--- a/src/gui/views/gcal-month-view-row.h
++++ b/src/gui/views/gcal-month-view-row.h
+@@ -40,6 +40,9 @@ GcalRange *          gcal_month_view_row_get_range               (GcalMonthViewR
+ void                 gcal_month_view_row_set_range               (GcalMonthViewRow   *self,
+                                                                   GcalRange          *range);
+ 
++void                 gcal_month_view_row_set_current_month       (GcalMonthViewRow   *self,
++                                                                  GDateTime          *month);
++
+ void                 gcal_month_view_row_set_model               (GcalMonthViewRow   *self,
+                                                                   GListModel         *model);
+ 
+diff --git a/src/gui/views/gcal-month-view.blp b/src/gui/views/gcal-month-view.blp
+index 9be70d65320d..af0ab0d8a420 100644
+--- a/src/gui/views/gcal-month-view.blp
++++ b/src/gui/views/gcal-month-view.blp
+@@ -49,45 +49,45 @@ template $GcalMonthView: Widget {
+     homogeneous: true;
+ 
+     Label label_0 {
+-      margin-start: 12;
++      margin-end: 12;
+       hexpand: true;
+-      xalign: 0.0;
++      xalign: 1.0;
+     }
+ 
+     Label label_1 {
+-      margin-start: 12;
++      margin-end: 12;
+       hexpand: true;
+-      xalign: 0.0;
++      xalign: 1.0;
+     }
+ 
+     Label label_2 {
+-      margin-start: 12;
++      margin-end: 12;
+       hexpand: true;
+-      xalign: 0.0;
++      xalign: 1.0;
+     }
+ 
+     Label label_3 {
+-      margin-start: 12;
++      margin-end: 12;
+       hexpand: true;
+-      xalign: 0.0;
++      xalign: 1.0;
+     }
+ 
+     Label label_4 {
+-      margin-start: 12;
++      margin-end: 12;
+       hexpand: true;
+-      xalign: 0.0;
++      xalign: 1.0;
+     }
+ 
+     Label label_5 {
+-      margin-start: 12;
++      margin-end: 12;
+       hexpand: true;
+-      xalign: 0.0;
++      xalign: 1.0;
+     }
+ 
+     Label label_6 {
+-      margin-start: 12;
++      margin-end: 12;
+       hexpand: true;
+-      xalign: 0.0;
++      xalign: 1.0;
+     }
+   }
+ }
+diff --git a/src/gui/views/gcal-month-view.c b/src/gui/views/gcal-month-view.c
+index 60b04936c01d..0c2b7916cec2 100644
+--- a/src/gui/views/gcal-month-view.c
++++ b/src/gui/views/gcal-month-view.c
+@@ -200,7 +200,7 @@ update_weekday_labels (GcalMonthView *self)
+     {
+       g_autofree gchar *weekday_name = NULL;
+ 
+-      weekday_name = g_utf8_strup (gcal_get_weekday ((i + first_weekday) % N_WEEKDAYS), -1);
++      weekday_name = g_strdup (gcal_get_weekday ((i + first_weekday) % N_WEEKDAYS));
+ 
+       gtk_label_set_label (GTK_LABEL (self->weekday_label[i]), weekday_name);
+     }
+@@ -226,17 +226,26 @@ cancel_row_offset_animation (GcalMonthView *self)
+   g_clear_object (&self->row_offset_animation);
+ }
+ 
++static void set_date (GcalMonthView *self,
++                      GDateTime     *date,
++                      GDateTime     *top_date);
++
+ static void
+ update_active_date (GcalMonthView *self)
+ {
+   g_autoptr (GcalRange) top_row_range = NULL;
++  g_autoptr (GDateTime) top_row_last_day = NULL;
++  g_autoptr (GDateTime) top_row_start = NULL;
+   GtkWidget *top_row;
+ 
+   top_row = g_ptr_array_index (self->week_rows, FIRST_VISIBLE_ROW_INDEX);
+   top_row_range = gcal_month_view_row_get_range (GCAL_MONTH_VIEW_ROW (top_row));
+   g_assert (top_row_range != NULL);
+ 
+-  gcal_view_set_date (GCAL_VIEW (self), gcal_range_get_start (top_row_range));
++  /* The month of the last day in the top row fills most of the view. */
++  top_row_start = gcal_range_get_start (top_row_range);
++  top_row_last_day = g_date_time_add_days (top_row_start, N_WEEKDAYS - 1);
++  set_date (self, top_row_last_day, top_row_start);
+   g_object_notify (G_OBJECT (self), "active-date");
+ }
+ 
+@@ -362,12 +371,14 @@ update_week_ranges (GcalMonthView *self,
+   if (current_range && gcal_range_contains_datetime (current_range, new_date))
+     {
+       g_autoptr (GcalRange) row_range = NULL;
++      g_autoptr (GDateTime) row_start = NULL;
+       GcalMonthViewRow *row;
+       gint diff;
+ 
+-      diff = g_date_time_compare (new_date, current_date);
+       row = g_ptr_array_index (self->week_rows, n_weeks_before);
+       row_range = gcal_month_view_row_get_range (row);
++      row_start = gcal_range_get_start (row_range);
++      diff = g_date_time_compare (new_date, row_start);
+ 
+       while (!gcal_range_contains_datetime (row_range, new_date))
+         {
+@@ -1513,17 +1524,16 @@ gcal_month_view_get_date (GcalView *view)
+   return self->date;
+ }
+ 
++/* Shows @date, with the week of @top_date in the first row. */
+ static void
+-gcal_month_view_set_date (GcalView  *view,
+-                          GDateTime *date)
++set_date (GcalMonthView *self,
++          GDateTime     *date,
++          GDateTime     *top_date)
+ {
+-  GcalMonthView *self;
+   gboolean week_changed;
+ 
+   GCAL_ENTRY;
+ 
+-  self = GCAL_MONTH_VIEW (view);
+-
+   week_changed = !self->date ||
+                  !date ||
+                  g_date_time_get_month (self->date) != g_date_time_get_month (date) ||
+@@ -1539,14 +1549,36 @@ gcal_month_view_set_date (GcalView  *view,
+   }
+ #endif
+ 
+-  update_week_ranges (self, date);
++  update_week_ranges (self, top_date);
++  gcal_set_date_time (&self->date, date);
+   update_visible_rows (self);
+ 
+-  gcal_timeline_subscriber_range_changed (GCAL_TIMELINE_SUBSCRIBER (view));
++  for (guint i = 0; i < self->week_rows->len; i++)
++    gcal_month_view_row_set_current_month (g_ptr_array_index (self->week_rows, i), date);
++
++  gcal_timeline_subscriber_range_changed (GCAL_TIMELINE_SUBSCRIBER (self));
+ 
+   GCAL_EXIT;
+ }
+ 
++/* A month starts in the first row, unless @date is in its sixth week. */
++static void
++gcal_month_view_set_date (GcalView  *view,
++                          GDateTime *date)
++{
++  g_autoptr (GDateTime) first_day = NULL;
++  g_autoptr (GDateTime) first_week = NULL;
++  g_autoptr (GDateTime) last_top = NULL;
++  g_autoptr (GDateTime) week = NULL;
++
++  first_day = g_date_time_add_days (date, 1 - g_date_time_get_day_of_month (date));
++  first_week = gcal_date_time_get_start_of_week (first_day);
++  week = gcal_date_time_get_start_of_week (date);
++  last_top = g_date_time_add_weeks (week, 1 - N_ROWS_PER_PAGE);
++
++  set_date (GCAL_MONTH_VIEW (view), date, g_date_time_compare (last_top, first_week) > 0 ? last_top : first_week);
++}
++
+ static void
+ gcal_month_view_clear_marks (GcalView *view)
+ {
+diff --git a/src/gui/views/gcal-week-grid.c b/src/gui/views/gcal-week-grid.c
+index 6f4f48e28aef..c94c5cfb02c9 100644
+--- a/src/gui/views/gcal-week-grid.c
++++ b/src/gui/views/gcal-week-grid.c
+@@ -922,6 +922,34 @@ gcal_week_grid_measure (GtkWidget      *widget,
+     *natural = 1;
+ }
+ 
++static void
++snapshot_weekend (GcalWeekGrid *self,
++                  GtkSnapshot  *snapshot,
++                  gint          width,
++                  gint          height)
++{
++  g_autoptr (GDateTime) week_start = NULL;
++  gdouble column_width = width / (gdouble) N_WEEKDAYS;
++  gboolean ltr = gtk_widget_get_direction (GTK_WIDGET (self)) != GTK_TEXT_DIR_RTL;
++  GdkRGBA color;
++
++  if (!self->active_date)
++    return;
++
++  gtk_widget_get_color (GTK_WIDGET (self), &color);
++  color.alpha = 0.05;
++
++  week_start = gcal_date_time_get_start_of_week (self->active_date);
++  for (gint i = 0; i < N_WEEKDAYS; i++)
++    {
++      g_autoptr (GDateTime) day = g_date_time_add_days (week_start, i);
++      gint column = ltr ? i : N_WEEKDAYS - 1 - i;
++
++      if (!is_workday (g_date_time_get_day_of_week (day)))
++        gtk_snapshot_append_color (snapshot, &color, &GRAPHENE_RECT_INIT (column * column_width, 0, column_width, height));
++    }
++}
++
+ static void
+ gcal_week_grid_snapshot (GtkWidget   *widget,
+                          GtkSnapshot *snapshot)
+@@ -933,6 +961,8 @@ gcal_week_grid_snapshot (GtkWidget   *widget,
+   width = gtk_widget_get_width (widget);
+   height = gtk_widget_get_height (widget);
+ 
++  snapshot_weekend (self, snapshot, width, height);
++
+   gcal_week_view_common_snapshot_hour_lines (widget, snapshot, GTK_ORIENTATION_HORIZONTAL, width, height);
+   gcal_week_view_common_snapshot_hour_lines (widget, snapshot, GTK_ORIENTATION_VERTICAL, width, height);
+ 
+@@ -955,6 +985,18 @@ gcal_week_grid_snapshot (GtkWidget   *widget,
+       gtk_widget_snapshot_child (widget, child, snapshot);
+     }
+ 
++  if (gtk_widget_get_child_visible (self->now_strip))
++    {
++      graphene_rect_t strip;
++      GdkRGBA color;
++
++      /* A faint line leads from the time at the side to the strong one of today. */
++      gtk_widget_get_color (self->now_strip, &color);
++      color.alpha *= 0.4;
++      if (gtk_widget_compute_bounds (self->now_strip, widget, &strip))
++        gtk_snapshot_append_color (snapshot, &color, &GRAPHENE_RECT_INIT (0, strip.origin.y, width, 1));
++    }
++
+   gtk_widget_snapshot_child (widget, self->now_strip, snapshot);
+ }
+ 
+diff --git a/src/gui/views/gcal-week-header.c b/src/gui/views/gcal-week-header.c
+index 1748174c1b82..d91f3da32ab8 100644
+--- a/src/gui/views/gcal-week-header.c
++++ b/src/gui/views/gcal-week-header.c
+@@ -1124,7 +1124,6 @@ update_title (GcalWeekHeader *self)
+     {
+       g_autoptr (GDateTime) day = NULL;
+       g_autofree gchar *weekday_date = NULL;
+-      g_autofree gchar *weekday_abv = NULL;
+       g_autofree gchar *weekday = NULL;
+       WeekdayHeader *header;
+       gint n_day;
+@@ -1156,8 +1155,7 @@ update_title (GcalWeekHeader *self)
+       gtk_label_set_label (GTK_LABEL (header->day_number_label), weekday_date);
+ 
+       weekday = g_date_time_format (day, "%a");
+-      weekday_abv = g_utf8_strup (weekday, -1);
+-      gtk_label_set_label (GTK_LABEL (header->weekday_name_label), weekday_abv);
++      gtk_label_set_label (GTK_LABEL (header->weekday_name_label), weekday);
+     }
+ }
+ 
+@@ -1771,21 +1769,17 @@ gcal_week_header_init (GcalWeekHeader *self)
+       WeekdayHeader *header = &self->weekday_header[i];
+       GtkWidget *box;
+ 
+-      box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+-      gtk_widget_set_margin_start (box, 6);
++      box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 3);
++      gtk_widget_set_halign (box, GTK_ALIGN_CENTER);
++      gtk_widget_add_css_class (box, "weekday");
+ 
+       header->weekday_name_label = gtk_label_new ("");
+-      gtk_widget_set_hexpand (header->weekday_name_label, TRUE);
+-      gtk_widget_add_css_class (header->weekday_name_label, "heading");
+       gtk_widget_add_css_class (header->weekday_name_label, "dimmed");
+-      gtk_label_set_xalign (GTK_LABEL (header->weekday_name_label), 0.0);
+       gtk_box_append (GTK_BOX (box), header->weekday_name_label);
+ 
+       header->day_number_label = gtk_label_new ("");
+-      gtk_widget_set_hexpand (header->day_number_label, TRUE);
+-      gtk_widget_add_css_class (header->day_number_label, "title-2");
++      gtk_widget_add_css_class (header->day_number_label, "day-number");
+       gtk_widget_add_css_class (header->day_number_label, "dimmed");
+-      gtk_label_set_xalign (GTK_LABEL (header->day_number_label), 0.0);
+       gtk_box_append (GTK_BOX (box), header->day_number_label);
+ 
+       gtk_box_append (self->weekdays_box, box);
+diff --git a/src/gui/views/gcal-week-hour-bar.c b/src/gui/views/gcal-week-hour-bar.c
+index 2b4664ef6387..eb6d51f7dfe0 100644
+--- a/src/gui/views/gcal-week-hour-bar.c
++++ b/src/gui/views/gcal-week-hour-bar.c
+@@ -18,20 +18,45 @@
+  * SPDX-License-Identifier: GPL-3.0-or-later
+  */
+ 
++#include "gcal-clock.h"
++#include "gcal-date-time-utils.h"
+ #include "gcal-week-hour-bar.h"
+-#include "gcal-week-view-common.h"
+ #include "gcal-utils.h"
+ 
+ #include <glib/gi18n.h>
+ 
+ struct _GcalWeekHourBar
+ {
+-  GtkBox              parent_instance;
++  GtkWidget           parent_instance;
+ 
+   GtkLabel           *labels[24];
++  GtkLabel           *now_label;
++
++  GDateTime          *week_start;
++  gboolean            current_week;
+ };
+ 
+-G_DEFINE_FINAL_TYPE (GcalWeekHourBar, gcal_week_hour_bar, GTK_TYPE_BOX)
++G_DEFINE_FINAL_TYPE (GcalWeekHourBar, gcal_week_hour_bar, GTK_TYPE_WIDGET)
++
++static void
++update_now (GcalWeekHourBar *self)
++{
++  GcalContext *context = gcal_application_get_context (GCAL_DEFAULT_APPLICATION);
++  g_autoptr (GDateTime) now = g_date_time_new_now_local ();
++  g_autofree gchar *time = NULL;
++
++  /* The window can stay open into the next week. */
++  if (self->week_start)
++    {
++      g_autoptr (GDateTime) this_week_start = gcal_date_time_get_start_of_week (now);
++
++      self->current_week = gcal_date_time_compare_date (self->week_start, this_week_start) == 0;
++    }
++
++  time = g_date_time_format (now, gcal_context_get_time_format (context) == GCAL_TIME_FORMAT_24H ? "%-H:%M" : "%-I:%M");
++  gtk_label_set_label (self->now_label, time);
++  gtk_widget_queue_allocate (GTK_WIDGET (self));
++}
+ 
+ static void
+ update_labels (GcalWeekHourBar *self)
+@@ -52,31 +77,87 @@ update_labels (GcalWeekHourBar *self)
+         }
+       else
+         {
+-          hours = g_strdup_printf ("%d %s",
++          hours = g_strdup_printf ("%d <small>%s</small>",
+                                    i % 12 == 0 ? 12 : i % 12,
+                                    i >= 12 ? _("PM") : _("AM"));
+         }
+ 
+-      gtk_label_set_label (self->labels[i], hours);
++      gtk_label_set_markup (self->labels[i], hours);
+     }
++
++  update_now (self);
+ }
+ 
+ static void
+-gcal_week_hour_bar_snapshot (GtkWidget   *widget,
+-                             GtkSnapshot *snapshot)
++gcal_week_hour_bar_measure (GtkWidget      *widget,
++                            GtkOrientation  orientation,
++                            gint            for_size,
++                            gint           *minimum,
++                            gint           *natural,
++                            gint           *minimum_baseline,
++                            gint           *natural_baseline)
+ {
+-  gcal_week_view_common_snapshot_hour_lines (widget,
+-                                             snapshot,
+-                                             GTK_ORIENTATION_VERTICAL,
+-                                             gtk_widget_get_width (widget),
+-                                             gtk_widget_get_height (widget));
++  GcalWeekHourBar *self = GCAL_WEEK_HOUR_BAR (widget);
++  gint size = 0;
+ 
+-  for (GtkWidget *child = gtk_widget_get_first_child (widget);
+-       child;
+-       child = gtk_widget_get_next_sibling (child))
++  for (GtkWidget *child = gtk_widget_get_first_child (widget); child; child = gtk_widget_get_next_sibling (child))
+     {
+-      gtk_widget_snapshot_child (widget, child, snapshot);
++      gint child_size;
++
++      gtk_widget_measure (child, orientation, -1, NULL, &child_size, NULL, NULL);
++      size = MAX (size, child_size);
+     }
++
++  if (orientation == GTK_ORIENTATION_VERTICAL)
++    size *= G_N_ELEMENTS (self->labels);
++
++  *minimum = *natural = size;
++}
++
++/* Every hour is centred on its line; the present time covers an hour next to it. */
++static void
++gcal_week_hour_bar_size_allocate (GtkWidget *widget,
++                                  gint       width,
++                                  gint       height,
++                                  gint       baseline)
++{
++  GcalWeekHourBar *self = GCAL_WEEK_HOUR_BAR (widget);
++  g_autoptr (GDateTime) now = g_date_time_new_now_local ();
++  gdouble hour_height = height / (gdouble) G_N_ELEMENTS (self->labels);
++  gdouble now_y;
++  gint now_height;
++
++  gtk_widget_measure (GTK_WIDGET (self->now_label), GTK_ORIENTATION_VERTICAL, -1, NULL, &now_height, NULL, NULL);
++  now_y = (g_date_time_get_hour (now) + g_date_time_get_minute (now) / 60.0) * hour_height;
++
++  for (guint i = 0; i < G_N_ELEMENTS (self->labels); i++)
++    {
++      GtkWidget *label = GTK_WIDGET (self->labels[i]);
++      gdouble y = i * hour_height;
++      gint label_height;
++
++      gtk_widget_measure (label, GTK_ORIENTATION_VERTICAL, -1, NULL, &label_height, NULL, NULL);
++      gtk_widget_set_child_visible (label, i > 0 && (!self->current_week || ABS (y - now_y) > now_height * 0.8));
++      gtk_widget_size_allocate (label, &(GtkAllocation) { 0, y - label_height / 2, width, label_height }, -1);
++    }
++
++  gtk_widget_set_child_visible (GTK_WIDGET (self->now_label), self->current_week);
++  gtk_widget_size_allocate (GTK_WIDGET (self->now_label),
++                            &(GtkAllocation) { 0, CLAMP (now_y - now_height / 2.0, 0, height - now_height), width, now_height },
++                            -1);
++}
++
++static void
++gcal_week_hour_bar_dispose (GObject *object)
++{
++  GtkWidget *child;
++
++  while ((child = gtk_widget_get_first_child (GTK_WIDGET (object))))
++    gtk_widget_unparent (child);
++
++  g_clear_pointer (&GCAL_WEEK_HOUR_BAR (object)->week_start, g_date_time_unref);
++
++  G_OBJECT_CLASS (gcal_week_hour_bar_parent_class)->dispose (object);
+ }
+ 
+ static void
+@@ -84,7 +165,10 @@ gcal_week_hour_bar_class_init (GcalWeekHourBarClass *klass)
+ {
+   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+ 
+-  widget_class->snapshot = gcal_week_hour_bar_snapshot;
++  G_OBJECT_CLASS (klass)->dispose = gcal_week_hour_bar_dispose;
++
++  widget_class->measure = gcal_week_hour_bar_measure;
++  widget_class->size_allocate = gcal_week_hour_bar_size_allocate;
+ 
+   gtk_widget_class_set_css_name (widget_class, "weekhourbar");
+ }
+@@ -95,25 +179,26 @@ gcal_week_hour_bar_init (GcalWeekHourBar *self)
+   GcalContext *context = gcal_application_get_context (GCAL_DEFAULT_APPLICATION);
+   gint i;
+ 
+-  g_object_set (self,
+-                "orientation", GTK_ORIENTATION_VERTICAL,
+-                "homogeneous", TRUE,
+-                "spacing", 1,
+-                NULL);
+-
+-
+   for (i = 0; i < 24; i++)
+     {
+       GtkWidget *label = gtk_label_new ("");
+ 
+       gtk_widget_add_css_class (label, "dimmed");
+-      gtk_widget_set_vexpand (label, TRUE);
+-      gtk_label_set_yalign (GTK_LABEL (label), 0.0);
+-      gtk_box_append (GTK_BOX (self), label);
++      gtk_label_set_xalign (GTK_LABEL (label), 1.0);
++      gtk_widget_set_parent (label, GTK_WIDGET (self));
+ 
+       self->labels[i] = GTK_LABEL (label);
+     }
+ 
++  self->now_label = GTK_LABEL (gtk_label_new (""));
++  gtk_widget_add_css_class (GTK_WIDGET (self->now_label), "now");
++  gtk_widget_set_parent (GTK_WIDGET (self->now_label), GTK_WIDGET (self));
++
++  g_signal_connect_object (gcal_context_get_clock (context),
++                           "minute-changed",
++                           G_CALLBACK (update_now),
++                           self,
++                           G_CONNECT_SWAPPED);
+   g_signal_connect_object (context,
+                            "notify::time-format",
+                            G_CALLBACK (update_labels),
+@@ -121,3 +206,15 @@ gcal_week_hour_bar_init (GcalWeekHourBar *self)
+                            G_CONNECT_SWAPPED);
+   update_labels (self);
+ }
++
++void
++gcal_week_hour_bar_set_date (GcalWeekHourBar *self,
++                             GDateTime       *date)
++{
++  g_return_if_fail (GCAL_IS_WEEK_HOUR_BAR (self));
++
++  g_clear_pointer (&self->week_start, g_date_time_unref);
++  self->week_start = gcal_date_time_get_start_of_week (date);
++
++  update_now (self);
++}
+diff --git a/src/gui/views/gcal-week-hour-bar.h b/src/gui/views/gcal-week-hour-bar.h
+index f3324a2f5fa0..2110fd2bc8b9 100644
+--- a/src/gui/views/gcal-week-hour-bar.h
++++ b/src/gui/views/gcal-week-hour-bar.h
+@@ -27,6 +27,9 @@
+ G_BEGIN_DECLS
+ 
+ #define GCAL_TYPE_WEEK_HOUR_BAR (gcal_week_hour_bar_get_type())
+-G_DECLARE_FINAL_TYPE (GcalWeekHourBar, gcal_week_hour_bar, GCAL, WEEK_HOUR_BAR, GtkBox)
++G_DECLARE_FINAL_TYPE (GcalWeekHourBar, gcal_week_hour_bar, GCAL, WEEK_HOUR_BAR, GtkWidget)
++
++void                 gcal_week_hour_bar_set_date                 (GcalWeekHourBar    *self,
++                                                                  GDateTime          *date);
+ 
+ G_END_DECLS
+diff --git a/src/gui/views/gcal-week-view-common.c b/src/gui/views/gcal-week-view-common.c
+index 76c26ad11763..caf450c3f881 100644
+--- a/src/gui/views/gcal-week-view-common.c
++++ b/src/gui/views/gcal-week-view-common.c
+@@ -43,7 +43,7 @@ gcal_week_view_common_snapshot_hour_lines (GtkWidget      *widget,
+ 
+   gtk_snapshot_save (snapshot);
+   gtk_widget_get_color (widget, &color);
+-  color.alpha = is_high_contrast ? 0.65 : 0.15;
++  color.alpha = is_high_contrast ? 0.65 : 0.12;
+   gtk_snapshot_restore (snapshot);
+ 
+   column_width = width / (float) N_WEEKDAYS;
+@@ -78,19 +78,6 @@ gcal_week_view_common_snapshot_hour_lines (GtkWidget      *widget,
+                                                           width,
+                                                           1.0));
+         }
+-
+-      /* In-between lines */
+-      color.alpha /= 2.0;
+-      for (i = 0; i < 24; i++)
+-        {
+-          gdouble half_cell_height = (height / 24.0) / 2.0;
+-          gtk_snapshot_append_color (snapshot,
+-                                     &color,
+-                                     &GRAPHENE_RECT_INIT (0.f,
+-                                                          ALIGNED ((height / 24.0) * i + half_cell_height),
+-                                                          width,
+-                                                          1.0));
+-        }
+       break;
+     }
+ }
+diff --git a/src/gui/views/gcal-week-view.c b/src/gui/views/gcal-week-view.c
+index 4776aed25ebd..a234776eee0d 100644
+--- a/src/gui/views/gcal-week-view.c
++++ b/src/gui/views/gcal-week-view.c
+@@ -411,6 +411,7 @@ gcal_week_view_set_date (GcalView  *view,
+   /* Propagate the new date */
+   gcal_week_grid_set_date (GCAL_WEEK_GRID (self->week_grid), date);
+   gcal_week_header_set_date (GCAL_WEEK_HEADER (self->header), date);
++  gcal_week_hour_bar_set_date (self->hours_bar, date);
+ 
+   schedule_position_scroll (self);
+ 
