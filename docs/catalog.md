@@ -184,7 +184,7 @@ CachyOS-signed Easy Anti-Cheat Linux kernel for AMD Zen 4.
 
 [Recipe](../pkgs/by-name/ca/cachyos-eac-zen4/package.nix) · [Upstream](https://github.com/CachyOS/linux-cachyos)
 
-- `x86_64-linux`: 7.3.8; [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html), [LGPL-2.1-or-later](https://spdx.org/licenses/LGPL-2.1-or-later.html), [MIT](https://spdx.org/licenses/MIT.html).
+- `x86_64-linux`: 7.4.0; [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html), [LGPL-2.1-or-later](https://spdx.org/licenses/LGPL-2.1-or-later.html), [MIT](https://spdx.org/licenses/MIT.html).
 
 ```sh
 nix build github:nix-forge/nixpkgs-personal#cachyos-eac-zen4

@@ -10,9 +10,10 @@
 }:
 
 let
-  version = "7.3.8";
+  # CachyOS deletes a release from its mirrors when the next one appears.
+  version = "7.4.0";
   nvidiaVersion = "620.85.02";
-  release = "${version}-1";
+  release = "${version}-6";
   modDirVersion = "${release}-cachyos-eac";
   repo = "https://us.cachyos.org/repo";
   fetchPackage =
@@ -26,8 +27,8 @@ let
     };
   fetchZen4 = fetchPackage "x86_64_v4/cachyos-znver4";
   fetchCommon = fetchPackage "x86_64/cachyos";
-  kernelArchive = fetchZen4 "linux-cachyos-eac-${release}-x86_64.pkg.tar.zst" "sha256-pDFxeBgDvWUJ3lc/dIFq2SXT2EafuKVDj+OkWxVEXNM=";
-  nvidiaArchive = fetchZen4 "linux-cachyos-eac-nvidia-open-${release}-x86_64.pkg.tar.zst" "sha256-0gmci8iqTirTs5x1LQ6PmCMcnGkIIOihl22isXWmZ0Q=";
+  kernelArchive = fetchZen4 "linux-cachyos-eac-${release}-x86_64.pkg.tar.zst" "sha256-tAAitPdBWiJI6Yxef98JGvW4qEbUTCd8Om0tTeoLiUs=";
+  nvidiaArchive = fetchZen4 "linux-cachyos-eac-nvidia-open-${release}-x86_64.pkg.tar.zst" "sha256-+9LN3sC9R9edYJGsoawzaNwfeiWw5xWeT7IPSGAA7bE=";
   certificateArchive = fetchCommon "cachyos-eac-signing-key-1-2-any.pkg.tar.zst" "sha256-qnr47+0KwggYoPxCMiFQckI3arqzJJusQVJN3ztLxI0=";
   bootArchive = fetchCommon "systemd-boot-cachyos-signed-262.2_1-1-x86_64.pkg.tar.zst" "sha256-VVOov5qZydkkFEFOmRT7A1YIrr8AnDea8NNnJXqt/KY=";
   moduleTree = "usr/lib/modules/${modDirVersion}";
