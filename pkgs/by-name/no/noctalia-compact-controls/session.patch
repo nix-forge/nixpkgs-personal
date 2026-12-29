@@ -1,0 +1,1419 @@
+diff --git a/src/shell/polkit/polkit_panel.cpp b/src/shell/polkit/polkit_panel.cpp
+index f8a164f938d4ef0bf9cbbba166454cd6dce27977..1bd7d92282426ede916cd36983051668e6e1ae08 100644
+--- a/src/shell/polkit/polkit_panel.cpp
++++ b/src/shell/polkit/polkit_panel.cpp
+@@ -12,10 +12,10 @@
+ #include "shell/panel/panel_manager.h"
+ #include "system/desktop_entry.h"
+ #include "ui/builders.h"
+-#include "ui/controls/glyph.h"
+ #include "ui/controls/image.h"
++#include "ui/design.h"
++#include "ui/kit.h"
+ #include "ui/palette.h"
+-#include "ui/style.h"
+ 
+ #include <algorithm>
+ #include <cctype>
+@@ -25,7 +25,8 @@
+ 
+ namespace {
+ 
+-  std::string wrapLongRuns(const std::string& text, std::size_t maxRun = 48) {
++  // Longest unbroken run that still fits the alert's width.
++  std::string wrapLongRuns(const std::string& text, std::size_t maxRun = 30) {
+     std::string out;
+     out.reserve(text.size() + text.size() / maxRun);
+     std::size_t run = 0;
+@@ -45,6 +46,14 @@ namespace {
+     return out;
+   }
+ 
++  // PAM's default prompt only repeats what the secure field's placeholder already says.
++  bool isDefaultPasswordPrompt(std::string_view prompt) {
++    while (!prompt.empty() && std::isspace(static_cast<unsigned char>(prompt.back())) != 0) {
++      prompt.remove_suffix(1);
++    }
++    return prompt == "Password:";
++  }
++
+ } // namespace
+ 
+ PolkitPanel::PolkitPanel(ConfigService* config, std::function<PolkitAgent*()> agentProvider)
+@@ -70,12 +79,12 @@ float PolkitPanel::measureContentHeight(Renderer& renderer, float contentWidth)
+ 
+ void PolkitPanel::create() {
+   const float scale = contentScale();
+-  const float iconSize = scaled(48.0F);
++  const float iconSize = scaled(shell::dialog::kAlertIconSize);
+   auto root = ui::column({
+       .out = &m_rootLayout,
+       .align = FlexAlign::Stretch,
+-      .gap = Style::spaceMd * scale,
+-      .padding = Style::spaceLg * scale,
++      .gap = design::space::s * scale,
++      .padding = shell::dialog::alertPadding(scale),
+   });
+ 
+   auto focusArea = ui::inputArea({});
+@@ -88,13 +97,13 @@ void PolkitPanel::create() {
+       .width = iconSize,
+       .height = iconSize,
+   });
+-  auto iconFallback = ui::glyph({
+-      .out = &m_fallbackIcon,
++  auto iconFallback = ui::kit::iconBadge({
+       .glyph = "shield-lock",
+-      .glyphSize = iconSize * 0.65F,
+-      .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
++      .size = shell::dialog::kAlertIconSize,
++      .shape = ui::kit::BadgeShape::Squircle,
++      .scale = scale,
+   });
+-  iconContainer->addChild(std::move(iconFallback));
++  m_fallbackIcon = iconContainer->addChild(std::move(iconFallback));
+   auto iconImage = ui::image({
+       .out = &m_icon,
+       .fit = ImageFit::Contain,
+@@ -110,41 +119,19 @@ void PolkitPanel::create() {
+       },
+   });
+   iconContainer->addChild(std::move(iconImage));
++  root->addChild(ui::row({.align = FlexAlign::Center}, std::move(iconContainer)));
+ 
+-  auto topContent = ui::row(
+-      {.align = FlexAlign::Center, .gap = Style::spaceMd * scale}, std::move(iconContainer),
+-      ui::column(
+-          {.align = FlexAlign::Stretch, .flexGrow = 1.0F},
+-          ui::label({
+-              .out = &m_titleLabel,
+-              .text = i18n::tr("auth.polkit.title"),
+-              .fontSize = Style::fontSizeTitle * scale,
+-              .fontWeight = FontWeight::Bold,
+-              .color = colorSpecFromRole(ColorRole::Primary),
+-          }),
+-          ui::label({
+-              .out = &m_messageLabel,
+-              .fontSize = Style::fontSizeBody * scale,
+-              .color = colorSpecFromRole(ColorRole::OnSurface),
+-              .maxLines = 6,
+-          })
+-      )
+-  );
+-  root->addChild(std::move(topContent));
+-
+-  auto bottomContent = ui::column(
+-      {.align = FlexAlign::Stretch, .gap = Style::spaceSm * scale},
+-      ui::label({
+-          .out = &m_promptLabel,
+-          .fontSize = Style::fontSizeBody * scale,
+-          .color = colorSpecFromRole(ColorRole::OnSurface),
+-          .maxLines = 3,
+-      }),
++  root->addChild(shell::dialog::alertText(&m_titleLabel, i18n::tr("auth.polkit.title"), FontWeight::Bold, 3, scale));
++  root->addChild(shell::dialog::alertText(&m_messageLabel, "", FontWeight::Normal, 8, scale));
++  root->addChild(shell::dialog::alertText(&m_promptLabel, "", FontWeight::Normal, 4, scale));
++  root->addChild(
+       ui::input({
+           .out = &m_input,
+           .placeholder = i18n::tr("auth.polkit.password-placeholder"),
++          .fontSize = design::type::body * scale,
++          .controlHeight = design::size::controlRegular * scale,
++          .horizontalPadding = design::space::m * scale,
+           .passwordMode = true,
+-          .surfaceOpacity = panelCardOpacity(),
+           .onChange =
+               [this](const std::string& value) {
+                 if (m_submitButton != nullptr) {
+@@ -154,40 +141,41 @@ void PolkitPanel::create() {
+           .onSubmit = [this](const std::string& value) { submit(value); },
+           .onKeyEvent =
+               [this](std::uint32_t sym, std::uint32_t modifiers) { return handleInputKeyEvent(sym, modifiers); },
+-      }),
++          .configure = [scale](
++                           Input& input
++                       ) { input.setFrameRadius(Style::scaledRadius(design::size::controlRegular * 0.5F, scale)); },
++      })
++  );
++  root->addChild(
+       ui::label({
+           .out = &m_supplementaryLabel,
+-          .fontSize = Style::fontSizeCaption * scale,
+-          .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
++          .fontSize = design::type::subheadline * scale,
++          .color = ui::kit::secondaryLabel(),
+           .maxLines = 4,
+-      }),
+-      ui::row(
+-          {
+-              .align = FlexAlign::Center,
+-              .justify = FlexJustify::End,
+-              .wrap = true,
+-              .gap = Style::spaceSm * scale,
+-              .fillWidth = true,
+-          },
+-          ui::button({
+-              .out = &m_cancelButton,
+-              .text = i18n::tr("common.actions.cancel"),
+-              .variant = ButtonVariant::Outline,
+-              .onClick =
+-                  [this] {
+-                    cancelAuth();
+-                    PanelManager::instance().close();
+-                  },
+-          }),
+-          ui::button({
+-              .out = &m_submitButton,
+-              .text = i18n::tr("auth.polkit.authenticate"),
+-              .variant = ButtonVariant::Primary,
+-              .onClick = [this] { submit(); },
+-          })
++      })
++  );
++
++  auto buttons = ui::row({.align = FlexAlign::Center, .gap = design::space::s * scale});
++  buttons->setPadding(design::space::s * scale, 0.0F, 0.0F, 0.0F);
++  buttons->addChild(
++      shell::dialog::alertButton(
++          &m_cancelButton, i18n::tr("common.actions.cancel"), ButtonVariant::Default, scale, [this] {
++            cancelAuth();
++            PanelManager::instance().close();
++          }
+       )
+   );
+-  root->addChild(std::move(bottomContent));
++  buttons->addChild(
++      shell::dialog::alertButton(
++          &m_submitButton, i18n::tr("auth.polkit.authenticate"), ButtonVariant::Primary, scale, [this] { submit(); }
++      )
++  );
++  // Side by side, equally wide, the default at the trailing edge.
++  for (Button* button : {m_cancelButton, m_submitButton}) {
++    button->setFlexGrow(1.0F);
++    button->setMinWidth(0.0F);
++  }
++  root->addChild(std::move(buttons));
+   setRoot(std::move(root));
+ }
+ 
+@@ -271,11 +259,6 @@ void PolkitPanel::doLayout(Renderer& renderer, float width, float height) {
+       m_icon->setSize(m_iconContainer->width(), m_iconContainer->height());
+       m_icon->setPosition(0.0F, 0.0F);
+     }
+-    if (m_fallbackIcon != nullptr && m_fallbackIcon->visible()) {
+-      const float ox = std::round((m_iconContainer->width() - m_fallbackIcon->width()) * 0.5F);
+-      const float oy = std::round((m_iconContainer->height() - m_fallbackIcon->height()) * 0.5F);
+-      m_fallbackIcon->setPosition(ox, oy);
+-    }
+   }
+ }
+ 
+@@ -306,15 +289,17 @@ void PolkitPanel::doUpdate(Renderer& renderer) {
+     promptText = supplementaryText;
+     supplementaryText.clear();
+   }
+-  m_messageLabel->setText(wrapLongRuns(request.message.empty() ? request.actionId : request.message));
++  const std::string message = wrapLongRuns(request.message.empty() ? request.actionId : request.message);
++  m_messageLabel->setText(message);
++  m_messageLabel->setVisible(!message.empty());
++  if (needsInput && isDefaultPasswordPrompt(promptText)) {
++    promptText.clear();
++  }
+   m_promptLabel->setText(promptText);
+-  m_promptLabel->setColor(
+-      supplementaryError ? colorSpecFromRole(ColorRole::Error) : colorSpecFromRole(ColorRole::OnSurface)
+-  );
++  m_promptLabel->setColor(supplementaryError ? colorSpecFromRole(ColorRole::Error) : ui::kit::label());
+   m_promptLabel->setVisible(!promptText.empty());
+   m_supplementaryLabel->setText(supplementaryText);
+   m_supplementaryLabel->setVisible(!supplementaryText.empty());
+-  m_supplementaryLabel->setColor(colorSpecFromRole(ColorRole::OnSurfaceVariant));
+   m_input->setVisible(needsInput);
+   m_submitButton->setVisible(needsInput);
+   m_submitButton->setEnabled(needsInput && !m_input->value().empty());
+@@ -344,7 +329,7 @@ void PolkitPanel::resolveIcon(Renderer& renderer, const PolkitRequest& request)
+       !request.iconName.empty() && std::ranges::any_of(desktopEntries(), [&request](const DesktopEntry& entry) {
+         return entry.icon == request.iconName;
+       });
+-  const float iconSize = scaled(48.0F);
++  const float iconSize = scaled(shell::dialog::kAlertIconSize);
+   if (m_iconContainer != nullptr) {
+     m_iconContainer->setSize(iconSize, iconSize);
+   }
+@@ -404,9 +389,3 @@ bool PolkitPanel::handleInputKeyEvent(std::uint32_t sym, std::uint32_t modifiers
+   }
+   return false;
+ }
+-
+-void PolkitPanel::onPanelCardOpacityChanged(float opacity) {
+-  if (m_input != nullptr) {
+-    m_input->setSurfaceOpacity(opacity);
+-  }
+-}
+diff --git a/src/shell/polkit/polkit_panel.h b/src/shell/polkit/polkit_panel.h
+index 509ed6b27798a2f2ab618d6078dc71f47e7f7197..7a4ee2c549dcf16f09a2911a13b89f28e31925c1 100644
+--- a/src/shell/polkit/polkit_panel.h
++++ b/src/shell/polkit/polkit_panel.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "shell/dialogs/dialog_parts.h"
+ #include "shell/panel/panel.h"
+ #include "system/icon_resolver.h"
+ #include "ui/signal.h"
+@@ -10,7 +11,6 @@
+ 
+ class Button;
+ class Flex;
+-class Glyph;
+ class Image;
+ class Input;
+ class InputArea;
+@@ -29,7 +29,7 @@ public:
+   void onOpen(std::string_view context) override;
+   void onClose() override;
+ 
+-  float preferredWidth() const override { return scaled(480.0F); }
++  float preferredWidth() const override { return scaled(design::size::alertWidth); }
+   // Fits its content (the prompt grows when a password is needed); this is the maximum.
+   float preferredHeight() const override { return scaled(640.0F); }
+   bool fitsContentHeight() const noexcept override { return true; }
+@@ -42,7 +42,6 @@ public:
+   bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool repeat) override;
+ 
+ private:
+-  void onPanelCardOpacityChanged(float opacity) override;
+   void doLayout(Renderer& renderer, float width, float height) override;
+   void doUpdate(Renderer& renderer) override;
+   void submit(std::string_view response = {});
+@@ -65,7 +64,7 @@ private:
+   Button* m_cancelButton = nullptr;
+   Node* m_iconContainer = nullptr;
+   Image* m_icon = nullptr;
+-  Glyph* m_fallbackIcon = nullptr;
++  Node* m_fallbackIcon = nullptr;
+   IconResolver m_iconResolver;
+   std::string m_lastIconName;
+   bool m_iconResolved = false;
+diff --git a/src/shell/session/countdown_ring.cpp b/src/shell/session/countdown_ring.cpp
+index fbe10c5e4d700b627ff4e12939099533b5e4a152..13c32b705af8f5643c824bcf1919cb00e6e3352f 100644
+--- a/src/shell/session/countdown_ring.cpp
++++ b/src/shell/session/countdown_ring.cpp
+@@ -25,7 +25,8 @@ CountdownRing::CountdownRing() {
+   m_ringNode = static_cast<CountdownRingNode*>(addChild(std::move(ringNode)));
+ 
+   auto secondsLabel = std::make_unique<Label>();
+-  secondsLabel->setFontWeight(FontWeight::Bold);
++  secondsLabel->setFontWeight(FontWeight::SemiBold);
++  secondsLabel->setFontFeatures("tnum");
+   secondsLabel->setFontSize(kDefaultRingSize * 0.34F);
+   secondsLabel->setTextAlign(TextAlign::Center);
+   secondsLabel->setBaselineMode(LabelBaselineMode::Text);
+@@ -84,7 +85,7 @@ void CountdownRing::setColor(const ColorSpec& color) {
+ void CountdownRing::setColor(const Color& color) { setColor(fixedColorSpec(color)); }
+ 
+ void CountdownRing::applyPalette() {
+-  const Color resolved = resolveColorSpec(m_color);
++  const Color resolved = resolveColorSpec(m_color, onGlass());
+   if (m_ringNode != nullptr) {
+     m_ringNode->setColor(resolved);
+   }
+diff --git a/src/shell/session/countdown_ring.h b/src/shell/session/countdown_ring.h
+index e9963e71488a20dc0fa41f8ab86b07e2a1496dcd..4fe248e6aaa89a2de483e6464d55e32bca390c5d 100644
+--- a/src/shell/session/countdown_ring.h
++++ b/src/shell/session/countdown_ring.h
+@@ -27,6 +27,7 @@ protected:
+ 
+ private:
+   void applyPalette();
++  void onGlassChanged() override { applyPalette(); }
+   void syncGeometry();
+ 
+   CountdownRingNode* m_ringNode = nullptr;
+diff --git a/src/shell/session/session_action_meta.cpp b/src/shell/session/session_action_meta.cpp
+index cb1e638988eeda3a68c54c97364c6901ed0278fe..8c0a1b27681e239125586dcba7b80de4e51d760c 100644
+--- a/src/shell/session/session_action_meta.cpp
++++ b/src/shell/session/session_action_meta.cpp
+@@ -13,23 +13,23 @@ namespace session_action {
+           || action == "lock_and_suspend"
+           || action == "reboot"
+           || action == "reboot_uefi"
+-          || action == "shutdown";
++          || action == "shutdown"
++          || opensSettings(action);
+     }
+ 
+   } // namespace
+ 
+-  bool isKnown(std::string_view action) {
+-    return action == "lock"
+-        || action == "logout"
+-        || action == "suspend"
+-        || action == "lock_and_suspend"
+-        || action == "reboot"
+-        || action == "reboot_uefi"
+-        || action == "shutdown"
+-        || action == "command";
+-  }
++  bool isKnown(std::string_view action) { return isBuiltinAction(action) || action == "command"; }
++
++  bool opensSettings(std::string_view action) { return action == "about" || action == "settings"; }
+ 
+   const char* labelKey(std::string_view action) {
++    if (action == "about") {
++      return "session.actions.about";
++    }
++    if (action == "settings") {
++      return "session.actions.settings";
++    }
+     if (action == "lock") {
+       return "session.actions.lock";
+     }
+@@ -55,6 +55,12 @@ namespace session_action {
+   }
+ 
+   const char* defaultGlyph(std::string_view action) {
++    if (action == "about") {
++      return "device-desktop";
++    }
++    if (action == "settings") {
++      return "settings";
++    }
+     if (action == "lock") {
+       return "lock";
+     }
+diff --git a/src/shell/session/session_action_meta.h b/src/shell/session/session_action_meta.h
+index 12a0b0857fd44115d4da73459b239bef07160d74..684ac47bc44e0f3337e7633bab4af948ae56847b 100644
+--- a/src/shell/session/session_action_meta.h
++++ b/src/shell/session/session_action_meta.h
+@@ -3,13 +3,15 @@
+ #include <optional>
+ #include <string_view>
+ 
+-// Metadata for session/power action identifiers ("lock", "logout", "suspend",
++// Metadata for session/power action identifiers ("about", "settings", "lock", "logout", "suspend",
+ // "lock_and_suspend", "reboot", "reboot_uefi", "shutdown", "command"). Shared by the session
+ // panel, the launcher session provider, and the settings editor so the action
+ // vocabulary, i18n label keys, and default glyphs live in one place.
+ namespace session_action {
+ 
+   bool isKnown(std::string_view action);
++  // "about" and "settings" open the settings window, so they need a running, unlocked session.
++  bool opensSettings(std::string_view action);
+   const char* labelKey(std::string_view action);
+   const char* defaultGlyph(std::string_view action);
+ 
+diff --git a/src/shell/session/session_action_runner.cpp b/src/shell/session/session_action_runner.cpp
+index 02c7d7ac48e9ad26d6fa326384be39f5b18afe7a..8920bba64542b8b616295626236b454a602062aa 100644
+--- a/src/shell/session/session_action_runner.cpp
++++ b/src/shell/session/session_action_runner.cpp
+@@ -6,6 +6,8 @@
+ #include "i18n/i18n.h"
+ #include "notification/notifications.h"
+ #include "shell/lockscreen/lock_screen.h"
++#include "shell/panel/panel_manager.h"
++#include "shell/session/session_action_meta.h"
+ #include "system/process.h"
+ #include "util/string_utils.h"
+ 
+@@ -260,6 +262,11 @@ void SessionActionRunner::invoke(const SessionPanelActionConfig& cfg) const {
+     return;
+   }
+ 
++  if (session_action::opensSettings(cfg.action)) {
++    PanelManager::instance().openSettingsWindow(cfg.action == "about" ? "about" : "");
++    return;
++  }
++
+   if (cfg.action == "logout") {
+     runPowerAction(m_hooks.onLogout, [platform = &m_platform] { return platform->requestSessionExit(); }, "logout");
+     return;
+diff --git a/src/shell/session/session_confirmation.cpp b/src/shell/session/session_confirmation.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1b196fab6c102b497f934eed82156ead0d6a610
+--- /dev/null
++++ b/src/shell/session/session_confirmation.cpp
+@@ -0,0 +1,61 @@
++#include "shell/session/session_confirmation.h"
++
++#include "core/deferred_call.h"
++#include "i18n/i18n.h"
++#include "shell/panel/alert_panel.h"
++#include "shell/panel/panel_manager.h"
++#include "shell/session/session_action_meta.h"
++#include "shell/session/session_action_runner.h"
++
++namespace session_action {
++
++  std::string actionName(const SessionPanelActionConfig& cfg) {
++    if (cfg.label.has_value() && !cfg.label->empty()) {
++      return *cfg.label;
++    }
++    if (cfg.action == "command") {
++      return i18n::tr(labelKey(cfg.action));
++    }
++    return i18n::tr("session.menu." + i18n::keySegment(cfg.action));
++  }
++
++  std::string menuTitle(const SessionPanelActionConfig& cfg) {
++    std::string title = actionName(cfg);
++    if (cfg.countdownSeconds > 0.0 && !title.ends_with("…")) {
++      title += "…";
++    }
++    return title;
++  }
++
++  void start(const SessionActionRunner& runner, const SessionPanelActionConfig& cfg) {
++    const bool clearScreenFirst = cfg.action == "lock" || cfg.action == "lock_and_suspend";
++    if (cfg.countdownSeconds > 0.0) {
++      const std::string key =
++          "session.confirm." + (cfg.action == "command" ? std::string("custom") : i18n::keySegment(cfg.action));
++      const std::string name = actionName(cfg);
++      AlertPanel::present({
++          .title = i18n::tr(key + ".title", "name", name),
++          .confirmLabel = name,
++          .onConfirm =
++              [&runner, cfg] {
++                runner.invoke(cfg);
++                return true;
++              },
++          .countdownSeconds = cfg.countdownSeconds,
++          .countdownMessage = [key](long seconds) { return i18n::trp(key + ".body", seconds); },
++          .clearScreenFirst = clearScreenFirst,
++      });
++      return;
++    }
++    DeferredCall::callLater([&runner, cfg, clearScreenFirst] {
++      auto& manager = PanelManager::instance();
++      if (clearScreenFirst) {
++        manager.closePanelForCapture([&runner, cfg] { runner.invoke(cfg); });
++        return;
++      }
++      manager.closePanel(/*animateClose=*/false);
++      runner.invoke(cfg);
++    });
++  }
++
++} // namespace session_action
+diff --git a/src/shell/session/session_confirmation.h b/src/shell/session/session_confirmation.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d07c0749b0f8f726aaf6543014393cc072aadfa9
+--- /dev/null
++++ b/src/shell/session/session_confirmation.h
+@@ -0,0 +1,19 @@
++#pragma once
++
++#include "config/config_types.h"
++
++#include <string>
++
++class SessionActionRunner;
++
++// How a configured session action is named and started, wherever it is offered.
++namespace session_action {
++
++  std::string actionName(const SessionPanelActionConfig& cfg);
++  // As in the Apple menu, an ellipsis marks an action that asks before it runs.
++  std::string menuTitle(const SessionPanelActionConfig& cfg);
++  // Closes the open panel, then runs the action, or asks first when it has a countdown. Safe to
++  // call from that panel's own event handlers. The runner must outlive the question.
++  void start(const SessionActionRunner& runner, const SessionPanelActionConfig& cfg);
++
++} // namespace session_action
+diff --git a/src/shell/session/session_panel.cpp b/src/shell/session/session_panel.cpp
+index 8453426e3ab0bb05866cd5387cf17d9241a3327d..cc666e1b689ba21561cc968617ef7737279373c6 100644
+--- a/src/shell/session/session_panel.cpp
++++ b/src/shell/session/session_panel.cpp
+@@ -1,22 +1,17 @@
+ #include "shell/session/session_panel.h"
+ 
+ #include "config/config_service.h"
+-#include "core/deferred_call.h"
+ #include "core/input/keybind_matcher.h"
+ #include "core/log.h"
+ #include "i18n/i18n.h"
+-#include "render/scene/input_dispatcher.h"
++#include "render/core/renderer.h"
++#include "render/scene/node.h"
+ #include "shell/panel/panel_manager.h"
+-#include "shell/session/countdown_ring.h"
+ #include "shell/session/session_action_meta.h"
+-#include "shell/session/session_action_runner.h"
++#include "shell/session/session_confirmation.h"
+ #include "ui/builders.h"
+-#include "ui/controls/box.h"
+-#include "ui/controls/button.h"
+-#include "ui/controls/flex.h"
+-#include "ui/controls/grid_view.h"
+-#include "ui/palette.h"
+-#include "ui/style.h"
++#include "ui/controls/context_menu.h"
++#include "ui/design.h"
+ #include "util/string_utils.h"
+ 
+ #include <algorithm>
+@@ -25,28 +20,51 @@
+ #include <string>
+ #include <string_view>
+ #include <utility>
++#include <xkbcommon/xkbcommon.h>
+ 
+ namespace {
+ 
+   constexpr Logger kLog("session");
+-  constexpr float kCountdownScrimAlpha = 0.58F;
++  // A single column is as wide as the Apple menu; grid columns are narrower than that.
++  constexpr float kMenuWidth = design::pt(284);
++  constexpr float kGridColumnWidth = design::pt(180);
+ 
+-  ButtonVariant buttonVariantFor(SessionActionButtonVariant variant) {
+-    switch (variant) {
+-    case SessionActionButtonVariant::Default:
+-      return ButtonVariant::Default;
+-    case SessionActionButtonVariant::Primary:
+-      return ButtonVariant::Primary;
+-    case SessionActionButtonVariant::Secondary:
+-      return ButtonVariant::Secondary;
+-    case SessionActionButtonVariant::Destructive:
+-      return ButtonVariant::Destructive;
+-    case SessionActionButtonVariant::Outline:
+-      return ButtonVariant::Outline;
+-    case SessionActionButtonVariant::Ghost:
+-      return ButtonVariant::Ghost;
++  enum class ActionGroup : std::uint8_t { System, Power, Session, Custom };
++
++  // A command wearing a built-in glyph (a custom Lock, say) belongs with the action it stands in for.
++  ActionGroup actionGroup(const SessionPanelActionConfig& cfg) {
++    const std::string key = cfg.action == "command" ? cfg.glyph.value_or("") : cfg.action;
++    if (session_action::opensSettings(key)) {
++      return ActionGroup::System;
+     }
+-    return ButtonVariant::Default;
++    if (key == "lock" || key == "logout") {
++      return ActionGroup::Session;
++    }
++    if (key == "suspend"
++        || key == "lock_and_suspend"
++        || key == "reboot"
++        || key == "reboot_uefi"
++        || key == "reboot-uefi"
++        || key == "shutdown") {
++      return ActionGroup::Power;
++    }
++    return ActionGroup::Custom;
++  }
++
++  // Separators only mean something while the configured order keeps each group together.
++  bool groupsAreContiguous(const std::vector<SessionPanelActionConfig>& actions) {
++    std::vector<ActionGroup> seen;
++    for (const auto& cfg : actions) {
++      const ActionGroup group = actionGroup(cfg);
++      if (!seen.empty() && seen.back() == group) {
++        continue;
++      }
++      if (std::ranges::find(seen, group) != seen.end()) {
++        return false;
++      }
++      seen.push_back(group);
++    }
++    return true;
+   }
+ 
+ } // namespace
+@@ -83,88 +101,98 @@ PanelPlacement SessionPanel::panelPlacement() const noexcept {
+   return m_config != nullptr ? m_config->config().shell.panel.sessionPlacement : PanelPlacement::Attached;
+ }
+ 
+-float SessionPanel::preferredWidth() const {
+-  const std::size_t n = visibleColumnCount();
+-  const float gap = Style::spaceMd;
+-  const float w = kButtonMinWidth * static_cast<float>(n)
+-      + gap * static_cast<float>(n > 1 ? n - 1 : 0)
+-      + Style::panelPadding * 2.0F;
+-  return scaled(w);
++bool SessionPanel::alignsToBarItem() const {
++  return dropsFromBar() && m_config->config().shell.panel.sessionPosition == "auto";
+ }
+ 
++std::size_t SessionPanel::columnCount(std::size_t entryCount) const {
++  if (m_config == nullptr || !m_config->config().shell.session.grid) {
++    return 1;
++  }
++  const auto columns = static_cast<std::size_t>(std::max(1, m_config->config().shell.session.gridColumns));
++  return std::clamp<std::size_t>(columns, 1, std::max<std::size_t>(1, entryCount));
++}
++
++float SessionPanel::menuWidth(std::size_t columns) const {
++  return std::max(kMenuWidth, kGridColumnWidth * static_cast<float>(columns));
++}
++
++float SessionPanel::preferredWidth() const { return scaled(menuWidth(columnCount(effectiveActions().size()))); }
++
+ float SessionPanel::preferredHeight() const {
+-  const std::size_t rows = visibleRowCount();
+-  const float gap = Style::spaceMd;
+-  const float h = kActionButtonMinHeight * static_cast<float>(rows)
+-      + gap * static_cast<float>(rows > 1 ? rows - 1 : 0)
+-      + Style::panelPadding * 2.0F;
+-  return std::ceil(scaled(h));
++  const std::size_t n = effectiveActions().size();
++  const std::size_t columns = columnCount(n);
++  const std::size_t rows = (n + columns - 1) / columns;
++  const float menu = design::size::menuRow * static_cast<float>(rows)
++      + design::size::menuSeparatorRow * static_cast<float>(columns == 1 ? rows : 0);
++  return std::ceil(scaled(menu + contentPadding() * 2.0F));
+ }
+ 
+-std::size_t SessionPanel::entryCountForLayout() const {
+-  if (!m_visibleEntries.empty()) {
+-    return m_visibleEntries.size();
++float SessionPanel::menuHeight() const {
++  const float inset = ContextMenuControl::preferredHeight({}, 1, contentScale()) * 0.5F;
++  float height = 0.0F;
++  for (const ContextMenuControl* menu : m_menus) {
++    height = std::max(height, menu->preferredHeight() - inset * 2.0F);
+   }
+-  return effectiveActions().size();
++  return height;
+ }
+ 
+-bool SessionPanel::gridEnabled() const { return m_config != nullptr && m_config->config().shell.session.grid; }
+-
+-std::size_t SessionPanel::visibleColumnCount() const {
+-  const std::size_t n = std::max<std::size_t>(1, entryCountForLayout());
+-  if (gridEnabled()) {
+-    const auto columns = static_cast<std::size_t>(std::max(1, m_config->config().shell.session.gridColumns));
+-    return std::min(columns, n);
+-  }
+-  if (n <= kMaxColumns) {
+-    return n;
+-  }
+-  return std::min<std::size_t>(kMaxColumns, (n + 1) / 2);
+-}
+-
+-std::size_t SessionPanel::visibleRowCount() const {
+-  const std::size_t n = std::max<std::size_t>(1, entryCountForLayout());
+-  const std::size_t columns = visibleColumnCount();
+-  return (n + columns - 1) / columns;
+-}
++float SessionPanel::measureContentHeight(Renderer& /*renderer*/, float /*contentWidth*/) { return menuHeight(); }
+ 
+ void SessionPanel::create() {
+   const float scale = contentScale();
+   m_visibleEntries = effectiveActions();
+-  const std::size_t columns = visibleColumnCount();
++  const std::size_t columns = columnCount(m_visibleEntries.size());
++  const bool separators = columns == 1 && groupsAreContiguous(m_visibleEntries);
++  const bool showShortcuts = m_config != nullptr && m_config->config().shell.session.showShortcuts;
+ 
+-  auto rootLayout = std::make_unique<GridView>();
+-  rootLayout->setColumns(columns);
+-  rootLayout->setColumnGap(Style::spaceMd * scale);
+-  rootLayout->setRowGap(Style::spaceMd * scale);
+-  rootLayout->setStretchItems(true);
+-  rootLayout->setUniformCellSize(true);
+-  rootLayout->setMinCellWidth(kButtonMinWidth * scale);
+-  rootLayout->setMinCellHeight(kActionButtonMinHeight * scale);
+-  m_rootLayout = rootLayout.get();
+-
+-  m_visibleButtons.clear();
+-  m_countdownOverlays.clear();
+-  m_entryShortcutBadges.clear();
+-  m_visibleButtons.reserve(m_visibleEntries.size());
+-  m_countdownOverlays.reserve(m_visibleEntries.size());
+-  m_entryShortcutBadges.reserve(m_visibleEntries.size());
++  std::vector<std::vector<ContextMenuControlEntry>> entries(columns);
++  m_menuSlots.clear();
++  m_menuSlots.reserve(m_visibleEntries.size());
+   for (std::size_t i = 0; i < m_visibleEntries.size(); ++i) {
+     const auto& cfg = m_visibleEntries[i];
+-    if (cfg.shortcut.has_value() && cfg.shortcut->sym != 0) {
+-      m_entryShortcutBadges.emplace_back(keyChordDisplayLabel(*cfg.shortcut));
+-    } else {
+-      m_entryShortcutBadges.emplace_back();
++    const std::size_t column = i % columns;
++    if (separators && i > 0 && actionGroup(cfg) != actionGroup(m_visibleEntries[i - 1])) {
++      entries[column].push_back({.separator = true});
+     }
+-    if (Button* b = createActionButton(cfg, i, scale); b != nullptr) {
+-      ActionCountdownOverlay overlay{};
+-      attachCountdownOverlay(*b, overlay, scale);
+-      m_visibleButtons.push_back(b);
+-      m_countdownOverlays.push_back(overlay);
+-      rootLayout->addChild(std::unique_ptr<Button>(b));
++    ContextMenuControlEntry entry{
++        .id = static_cast<std::int32_t>(i),
++        .label = session_action::menuTitle(cfg),
++        .destructive = cfg.variant == SessionActionButtonVariant::Destructive,
++    };
++    // A bare letter works while the menu is open, but beside the title it reads as a typo.
++    if (showShortcuts && cfg.shortcut.has_value() && cfg.shortcut->sym != 0 && !isTextKeyChord(*cfg.shortcut)) {
++      entry.shortcut = keyChordDisplayLabel(*cfg.shortcut);
+     }
++    m_menuSlots.push_back({.column = column, .row = entries[column].size()});
++    entries[column].push_back(std::move(entry));
+   }
+ 
++  auto rootLayout = ui::node({});
++  m_rootLayout = rootLayout.get();
++  auto menuRoot = ui::node({});
++  m_menuRoot = menuRoot.get();
++
++  const float inset = ContextMenuControl::preferredHeight({}, 1, scale) * 0.5F;
++  const float columnWidth = (menuWidth(columns) - contentPadding() * 2.0F) * scale / static_cast<float>(columns);
++  m_menus.clear();
++  for (std::size_t column = 0; column < columns; ++column) {
++    auto menu = std::make_unique<ContextMenuControl>();
++    menu->setContentScale(scale);
++    menu->setMaxVisible(std::max<std::size_t>(1, entries[column].size()));
++    menu->setMenuWidth(columnWidth + inset * 2.0F);
++    menu->setClearHighlightOnLeave(true);
++    menu->setEntries(std::move(entries[column]));
++    menu->setHighlightedIndex(menu->entryCount());
++    menu->setPosition(static_cast<float>(column) * columnWidth - inset, -inset);
++    menu->setOnActivate([this](const ContextMenuControlEntry& entry) {
++      activateEntry(static_cast<std::size_t>(entry.id));
++    });
++    menu->setRedrawCallback([this, column] { onMenuHighlight(column); });
++    m_menus.push_back(static_cast<ContextMenuControl*>(m_menuRoot->addChild(std::move(menu))));
++  }
++  m_rootLayout->addChild(std::move(menuRoot));
++
+   setRoot(std::move(rootLayout));
+ 
+   if (m_animations != nullptr) {
+@@ -174,291 +202,22 @@ void SessionPanel::create() {
+   updateSelectionVisuals();
+ }
+ 
+-Button* SessionPanel::createActionButton(const SessionPanelActionConfig& cfg, std::size_t index, float scale) {
+-  const std::string labelText =
+-      cfg.label.has_value() && !cfg.label->empty() ? *cfg.label : i18n::tr(session_action::labelKey(cfg.action));
+-  const std::string glyph =
+-      cfg.glyph.has_value() && !cfg.glyph->empty() ? *cfg.glyph : session_action::defaultGlyph(cfg.action);
+-  const std::optional<std::string> badge = index < m_entryShortcutBadges.size()
+-          && m_entryShortcutBadges[index].has_value()
+-          && m_config->config().shell.session.showShortcuts
+-      ? m_entryShortcutBadges[index]
+-      : std::nullopt;
+-
+-  auto button = ui::button({
+-      .text = labelText,
+-      .glyph = glyph,
+-      .fontSize = (Style::fontSizeBody + 1.0F) * scale,
+-      .glyphSize = 28.0F * scale,
+-      .contentAlign = ButtonContentAlign::Center,
+-      .variant = buttonVariantFor(cfg.variant),
+-      .surfaceOpacity = panelCardOpacity(),
+-      .badge = badge,
+-      .minWidth = kButtonMinWidth * scale,
+-      .minHeight = kActionButtonMinHeight * scale,
+-      .paddingV = Style::spaceMd * scale,
+-      .paddingH = Style::spaceMd * scale,
+-      .gap = Style::spaceSm * scale,
+-      .styleRadius = Style::radiusLg,
+-      .styleRadiusScale = scale,
+-      .flexGrow = 1.0F,
+-      .onClick = [this, index] { armEntry(index); },
+-      .configure =
+-          [](Button& control) {
+-            control.setDirection(FlexDirection::Vertical);
+-            control.setAlign(FlexAlign::Center);
+-            control.setJustify(FlexJustify::Center);
+-            control.setFillHeight(true);
+-            control.setTabStop(false);
+-          },
+-  });
+-  return button.release();
+-}
+-
+-void SessionPanel::attachCountdownOverlay(Button& button, ActionCountdownOverlay& overlay, float scale) {
+-  const float ringSize = 64.0F * scale;
+-
+-  auto overlayRoot = ui::column({
+-      .out = &overlay.root,
+-      .align = FlexAlign::Center,
+-      .justify = FlexJustify::Center,
+-      .visible = false,
+-      .participatesInLayout = false,
+-      .configure = [](Flex& root) { root.setZIndex(0); },
+-  });
+-
+-  auto scrim = ui::box({
+-      .out = &overlay.scrim,
+-      .styleRadius = Style::radiusLg,
+-      .styleRadiusScale = scale,
+-      .participatesInLayout = false,
+-      .configure = [](Box& box) { box.setZIndex(0); },
+-  });
+-  overlayRoot->addChild(std::move(scrim));
+-
+-  auto ring = std::make_unique<CountdownRing>();
+-  ring->setRingSize(ringSize);
+-  ring->setThickness(std::max(5.0F, 5.5F * scale));
+-  ring->setFontSize(22.0F * scale);
+-  ring->setParticipatesInLayout(false);
+-  ring->setZIndex(1);
+-  overlay.ring = ring.get();
+-  overlayRoot->addChild(std::move(ring));
+-
+-  button.addChild(std::move(overlayRoot));
+-}
+-
+-void SessionPanel::syncCountdownOverlayColors(std::size_t index) {
+-  if (index >= m_countdownOverlays.size() || index >= m_visibleEntries.size()) {
+-    return;
+-  }
+-  ActionCountdownOverlay& overlay = m_countdownOverlays[index];
+-  const SessionActionButtonVariant variant = m_visibleEntries[index].variant;
+-  const Button::ButtonPalette buttonPalette = Button::defaultPalette(buttonVariantFor(variant));
+-  const Button::ButtonStateColors& state = buttonPalette.pressed;
+-
+-  ColorSpec scrimFill = state.bg;
+-  scrimFill.alpha *= kCountdownScrimAlpha;
+-
+-  if (overlay.scrim != nullptr) {
+-    overlay.scrim->setFill(scrimFill);
+-  }
+-  if (overlay.ring != nullptr) {
+-    overlay.ring->setColor(state.label);
+-  }
+-}
+-
+-void SessionPanel::onPanelCardOpacityChanged(float opacity) {
+-  for (Button* button : m_visibleButtons) {
+-    if (button != nullptr) {
+-      button->setSurfaceOpacity(opacity);
+-    }
+-  }
+-}
+-
+ void SessionPanel::onOpen(std::string_view /*context*/) {
+   m_selectedIndex.reset();
+-  m_pendingCountdown.reset();
+   m_actionQueued = false;
+-  hideCountdownOverlays();
+-  restoreEntryBadges();
+   updateSelectionVisuals();
+ }
+ 
+-void SessionPanel::armEntry(std::size_t index) {
+-  if (index >= m_visibleEntries.size()) {
+-    return;
+-  }
+-
+-  const SessionPanelActionConfig& cfg = m_visibleEntries[index];
+-  if (cfg.countdownSeconds <= 0.0) {
+-    executeEntry(index);
+-    return;
+-  }
+-
+-  if (m_pendingCountdown.has_value() && m_pendingCountdown->index == index) {
+-    executeEntry(index);
+-    return;
+-  }
+-
+-  cancelCountdown();
+-  m_pendingCountdown = PendingCountdown{
+-      .index = index,
+-      .remainingMs = cfg.countdownSeconds * 1000.0,
+-      .totalMs = cfg.countdownSeconds * 1000.0,
+-  };
+-  m_selectedIndex = index;
+-  updateSelectionVisuals();
+-  updateCountdownVisuals();
+-  PanelManager::instance().requestLayout();
+-  PanelManager::instance().requestFrameTick();
+-  PanelManager::instance().refresh();
+-}
+-
+-void SessionPanel::executeEntry(std::size_t index) {
++void SessionPanel::activateEntry(std::size_t index) {
+   if (index >= m_visibleEntries.size() || m_actionQueued) {
+     return;
+   }
+-  SessionActionRunner* const actionRunner = m_actionRunner;
+-  if (actionRunner == nullptr) {
++  if (m_actionRunner == nullptr) {
+     kLog.warn("session panel: action runner unavailable");
+     return;
+   }
+-
+-  const SessionPanelActionConfig cfg = m_visibleEntries[index];
+   m_actionQueued = true;
+-  m_pendingCountdown.reset();
+-  DeferredCall::callLater([actionRunner, cfg] {
+-    auto& manager = PanelManager::instance();
+-    if (cfg.action == "lock" || cfg.action == "lock_and_suspend") {
+-      manager.closePanelForCapture([actionRunner, cfg] { actionRunner->invoke(cfg); });
+-      return;
+-    }
+-    manager.closePanel(/*animateClose=*/false);
+-    actionRunner->invoke(cfg);
+-  });
+-}
+-
+-void SessionPanel::cancelCountdown() {
+-  if (!m_pendingCountdown.has_value()) {
+-    return;
+-  }
+-  m_pendingCountdown.reset();
+-  hideCountdownOverlays();
+-  restoreEntryBadges();
+-  updateSelectionVisuals();
+-  if (root() != nullptr) {
+-    root()->markPaintDirty();
+-  }
+-  PanelManager::instance().refresh();
+-}
+-
+-void SessionPanel::hideCountdownOverlays() {
+-  for (auto& overlay : m_countdownOverlays) {
+-    if (overlay.root != nullptr) {
+-      overlay.root->setVisible(false);
+-    }
+-  }
+-}
+-
+-void SessionPanel::restoreEntryBadges() {
+-  for (std::size_t i = 0; i < m_visibleButtons.size(); ++i) {
+-    Button* button = m_visibleButtons[i];
+-    if (button == nullptr) {
+-      continue;
+-    }
+-    if (i < m_entryShortcutBadges.size()
+-        && m_entryShortcutBadges[i].has_value()
+-        && m_config->config().shell.session.showShortcuts) {
+-      button->setBadge(*m_entryShortcutBadges[i]);
+-    } else {
+-      button->setBadge("");
+-    }
+-  }
+-}
+-
+-void SessionPanel::updateCountdownVisuals() {
+-  hideCountdownOverlays();
+-  restoreEntryBadges();
+-
+-  if (!m_pendingCountdown.has_value()) {
+-    return;
+-  }
+-
+-  const std::size_t pendingIndex = m_pendingCountdown->index;
+-  if (pendingIndex >= m_countdownOverlays.size()) {
+-    return;
+-  }
+-
+-  const int seconds = std::max(1, static_cast<int>(std::ceil(m_pendingCountdown->remainingMs / 1000.0)));
+-  const float progress = m_pendingCountdown->totalMs > 0.0
+-      ? static_cast<float>(std::clamp(m_pendingCountdown->remainingMs / m_pendingCountdown->totalMs, 0.0, 1.0))
+-      : 0.0F;
+-
+-  ActionCountdownOverlay& overlay = m_countdownOverlays[pendingIndex];
+-  if (overlay.root != nullptr) {
+-    overlay.root->setVisible(true);
+-  }
+-  syncCountdownOverlayColors(pendingIndex);
+-  if (overlay.ring != nullptr) {
+-    overlay.ring->setProgress(progress);
+-    overlay.ring->setSeconds(seconds);
+-  }
+-  if (pendingIndex < m_visibleButtons.size()) {
+-    if (Button* button = m_visibleButtons[pendingIndex]; button != nullptr) {
+-      button->setBadge("");
+-    }
+-  }
+-}
+-
+-void SessionPanel::layoutCountdownOverlays(Renderer& renderer) {
+-  for (std::size_t i = 0; i < m_visibleButtons.size() && i < m_countdownOverlays.size(); ++i) {
+-    Button* button = m_visibleButtons[i];
+-    ActionCountdownOverlay& overlay = m_countdownOverlays[i];
+-    if (button == nullptr || overlay.root == nullptr) {
+-      continue;
+-    }
+-
+-    const float width = button->width();
+-    const float height = button->height();
+-    overlay.root->setPosition(0.0F, 0.0F);
+-    overlay.root->setFrameSize(width, height);
+-
+-    if (overlay.scrim != nullptr) {
+-      overlay.scrim->setPosition(0.0F, 0.0F);
+-      overlay.scrim->setFrameSize(width, height);
+-      overlay.scrim->setSize(width, height);
+-    }
+-
+-    if (overlay.ring != nullptr) {
+-      const float ringSize = overlay.ring->ringSize();
+-      const float ringX = (width - ringSize) * 0.5F;
+-      const float ringY = (height - ringSize) * 0.5F;
+-      overlay.ring->setPosition(ringX, ringY);
+-      overlay.ring->layout(renderer);
+-    }
+-  }
+-}
+-
+-void SessionPanel::onFrameTick(float deltaMs, Renderer& /*renderer*/) {
+-  if (!m_pendingCountdown.has_value()) {
+-    return;
+-  }
+-
+-  m_pendingCountdown->remainingMs -= static_cast<double>(deltaMs);
+-  if (m_pendingCountdown->remainingMs <= 0.0) {
+-    const std::size_t index = m_pendingCountdown->index;
+-    executeEntry(index);
+-    return;
+-  }
+-
+-  updateCountdownVisuals();
+-  PanelManager::instance().requestLayout();
+-  if (root() != nullptr) {
+-    root()->markPaintDirty();
+-  }
+-  PanelManager::instance().requestFrameTick();
+-  PanelManager::instance().refresh();
++  session_action::start(*m_actionRunner, m_visibleEntries[index]);
+ }
+ 
+ bool SessionPanel::handleGlobalKey(
+@@ -468,121 +227,96 @@ bool SessionPanel::handleGlobalKey(
+     return false;
+   }
+ 
+-  if (KeybindMatcher::matches(KeybindAction::Cancel, sym, modifiers)) {
+-    if (m_pendingCountdown.has_value()) {
+-      cancelCountdown();
+-      return true;
+-    }
+-    return false;
+-  }
+-
+-  if (m_visibleButtons.empty()) {
++  if (m_menuSlots.empty() || KeybindMatcher::matches(KeybindAction::Cancel, sym, modifiers)) {
+     return false;
+   }
+ 
+   for (std::size_t i = 0; i < m_visibleEntries.size(); ++i) {
+     const auto& entryConfig = m_visibleEntries[i];
+     if (entryConfig.shortcut.has_value() && keyChordMatches(*entryConfig.shortcut, sym, modifiers)) {
+-      armEntry(i);
++      activateEntry(i);
+       return true;
+     }
+   }
+ 
+-  const std::size_t lastIndex = m_visibleButtons.size() - 1;
+-
+-  const auto cancelCountdownOnSelectionChange = [this](std::optional<std::size_t> nextIndex) {
+-    if (m_pendingCountdown.has_value() && (!nextIndex.has_value() || *nextIndex != m_pendingCountdown->index)) {
+-      cancelCountdown();
+-    }
+-  };
+-
+-  const auto moveSelection = [this, &cancelCountdownOnSelectionChange](std::size_t index) {
+-    cancelCountdownOnSelectionChange(index);
+-    m_selectedIndex = index;
+-    updateSelectionVisuals();
+-    if (root() != nullptr) {
+-      root()->markPaintDirty();
+-    }
+-    PanelManager::instance().refresh();
+-    return true;
+-  };
+-
+-  if (KeybindMatcher::matches(KeybindAction::Left, sym, modifiers)) {
+-    if (!m_selectedIndex.has_value()) {
+-      return moveSelection(lastIndex);
+-    }
+-    if (*m_selectedIndex > 0) {
+-      return moveSelection(*m_selectedIndex - 1);
+-    }
+-    return true;
+-  }
+-
+-  if (KeybindMatcher::matches(KeybindAction::Right, sym, modifiers)) {
+-    if (!m_selectedIndex.has_value()) {
+-      return moveSelection(0);
+-    }
+-    if (*m_selectedIndex < lastIndex) {
+-      return moveSelection(*m_selectedIndex + 1);
+-    }
+-    return true;
+-  }
+-
+-  if (KeybindMatcher::matches(KeybindAction::Up, sym, modifiers)) {
+-    const std::size_t columns = visibleColumnCount();
+-    if (!m_selectedIndex.has_value()) {
+-      return moveSelection(lastIndex);
+-    }
+-    if (*m_selectedIndex >= columns) {
+-      return moveSelection(*m_selectedIndex - columns);
+-    }
+-    return true;
+-  }
+-
+-  if (KeybindMatcher::matches(KeybindAction::Down, sym, modifiers)) {
+-    const std::size_t columns = visibleColumnCount();
+-    if (!m_selectedIndex.has_value()) {
+-      return moveSelection(0);
+-    }
+-    if (*m_selectedIndex + columns <= lastIndex) {
+-      return moveSelection(*m_selectedIndex + columns);
+-    }
+-    return true;
+-  }
+-
+-  if (KeybindMatcher::matches(KeybindAction::Validate, sym, modifiers)) {
+-    if (!m_selectedIndex.has_value()) {
+-      return false;
+-    }
+-    Button* button = m_visibleButtons[*m_selectedIndex];
+-    if (button != nullptr && button->enabled()) {
+-      armEntry(*m_selectedIndex);
++  if (m_menus.size() == 1) {
++    if (m_menus.front()->handleKey(sym, xkb_keysym_to_utf32(sym), modifiers)) {
++      PanelManager::instance().requestRedraw();
+       return true;
+     }
++    return false;
++  }
++
++  const bool left = KeybindMatcher::matches(KeybindAction::Left, sym, modifiers);
++  const bool right = KeybindMatcher::matches(KeybindAction::Right, sym, modifiers);
++  const bool up = KeybindMatcher::matches(KeybindAction::Up, sym, modifiers);
++  const bool down = KeybindMatcher::matches(KeybindAction::Down, sym, modifiers);
++
++  const std::size_t lastIndex = m_menuSlots.size() - 1;
++  const std::size_t columns = std::max<std::size_t>(1, m_menus.size());
++
++  if (left || right || up || down) {
++    if (!m_selectedIndex.has_value()) {
++      moveSelection(right || down ? 0 : lastIndex);
++      return true;
++    }
++    const std::size_t index = *m_selectedIndex;
++    const std::size_t step = up || down ? columns : 1;
++    if ((left || up) && index >= step) {
++      moveSelection(index - step);
++    } else if ((right || down) && index + step <= lastIndex) {
++      moveSelection(index + step);
++    }
++    return true;
++  }
++
++  if (KeybindMatcher::matches(KeybindAction::Validate, sym, modifiers) && m_selectedIndex.has_value()) {
++    activateEntry(*m_selectedIndex);
++    return true;
+   }
+ 
+   return false;
+ }
+ 
+-void SessionPanel::updateSelectionVisuals() {
+-  for (std::size_t i = 0; i < m_visibleButtons.size(); ++i) {
+-    Button* button = m_visibleButtons[i];
+-    if (button == nullptr) {
+-      continue;
+-    }
+-    const bool countdownActive = m_pendingCountdown.has_value() && m_pendingCountdown->index == i;
+-    if (countdownActive) {
+-      button->setKeyboardFocusHint(false);
+-      button->setHoveredVisual(false);
+-      button->setPressedVisual(true);
+-      continue;
+-    }
++void SessionPanel::moveSelection(std::size_t index) {
++  m_selectedIndex = index;
++  updateSelectionVisuals();
++  if (root() != nullptr) {
++    root()->markPaintDirty();
++  }
++  PanelManager::instance().requestRedraw();
++}
+ 
+-    button->setHoveredVisual(false);
+-    button->setPressedVisual(false);
+-    // A click arms the entry too, so the cursor shows only while the keyboard drives it.
+-    const bool keyboardSelected =
+-        m_selectedIndex.has_value() && i == *m_selectedIndex && InputDispatcher::keyboardModality();
+-    button->setKeyboardFocusHint(keyboardSelected);
++void SessionPanel::updateSelectionVisuals() {
++  m_syncingSelection = true;
++  for (std::size_t column = 0; column < m_menus.size(); ++column) {
++    ContextMenuControl* menu = m_menus[column];
++    std::size_t row = menu->entryCount();
++    if (m_selectedIndex.has_value()
++        && *m_selectedIndex < m_menuSlots.size()
++        && m_menuSlots[*m_selectedIndex].column == column) {
++      row = m_menuSlots[*m_selectedIndex].row;
++    }
++    menu->setHighlightedIndex(row);
++  }
++  m_syncingSelection = false;
++}
++
++// The pointer moved the highlight: the selection follows it, and other columns drop theirs.
++void SessionPanel::onMenuHighlight(std::size_t column) {
++  if (m_syncingSelection || column >= m_menus.size()) {
++    return;
++  }
++  const std::size_t row = m_menus[column]->highlightedIndex();
++  for (std::size_t i = 0; i < m_menuSlots.size(); ++i) {
++    if (m_menuSlots[i].column == column && m_menuSlots[i].row == row) {
++      m_selectedIndex = i;
++      updateSelectionVisuals();
++      return;
++    }
++  }
++  if (m_selectedIndex.has_value() && m_menuSlots[*m_selectedIndex].column == column) {
++    m_selectedIndex.reset();
+   }
+ }
+ 
+@@ -592,25 +326,18 @@ void SessionPanel::doLayout(Renderer& renderer, float width, float height) {
+   }
+ 
+   m_rootLayout->setSize(width, height);
++  m_menuRoot->setSize(width, height);
+   m_rootLayout->layout(renderer);
+-
+-  for (Button* button : m_visibleButtons) {
+-    if (button != nullptr) {
+-      button->updateInputArea();
+-    }
+-  }
+-  layoutCountdownOverlays(renderer);
+ }
+ 
+ void SessionPanel::doUpdate(Renderer& /*renderer*/) {}
+ 
+ void SessionPanel::onClose() {
+-  m_pendingCountdown.reset();
+   m_selectedIndex.reset();
+   m_rootLayout = nullptr;
++  m_menuRoot = nullptr;
++  m_menus.clear();
+   m_visibleEntries.clear();
+-  m_visibleButtons.clear();
+-  m_countdownOverlays.clear();
+-  m_entryShortcutBadges.clear();
++  m_menuSlots.clear();
+   clearReleasedRoot();
+ }
+diff --git a/src/shell/session/session_panel.h b/src/shell/session/session_panel.h
+index 23f1f9afd41af0e3509da442f67f854f52a2ca8b..dddfd62aef914fe9b2ce3d6e1404b54430dbe5b9 100644
+--- a/src/shell/session/session_panel.h
++++ b/src/shell/session/session_panel.h
+@@ -2,23 +2,21 @@
+ 
+ #include "config/config_types.h"
+ #include "shell/panel/panel.h"
+-#include "ui/style.h"
+ 
+-#include <cmath>
++#include <cstddef>
++#include <cstdint>
+ #include <optional>
+ #include <string>
+ #include <vector>
+ 
+-class Box;
+-class Button;
+-class Flex;
+-class GridView;
+-class InputArea;
+-class CountdownRing;
++class ContextMenuControl;
++class Node;
+ class Renderer;
+ class ConfigService;
+ class SessionActionRunner;
+ 
++// The system menu: a compact Apple-menu-like list of actions. An action with a countdown asks first,
++// in an alert of its own.
+ class SessionPanel : public Panel {
+ public:
+   explicit SessionPanel(ConfigService* config, SessionActionRunner& actionRunner)
+@@ -27,60 +25,46 @@ public:
+   void create() override;
+   void onOpen(std::string_view context) override;
+   void onClose() override;
+-  void onFrameTick(float deltaMs, Renderer& renderer) override;
+   bool handleGlobalKey(std::uint32_t sym, std::uint32_t modifiers, bool pressed, bool preedit, bool repeat) override;
+ 
+   float preferredWidth() const override;
+   float preferredHeight() const override;
++  bool fitsContentHeight() const noexcept override { return true; }
++  float measureContentHeight(Renderer& renderer, float contentWidth) override;
+   bool hasDecoration() const override { return true; }
++  float cornerRadius() const noexcept override { return design::radius::menu; }
++  float contentPadding() const noexcept override { return design::pt(5); }
+   LayerShellKeyboard keyboardMode() const override { return LayerShellKeyboard::Exclusive; }
+   PanelPlacement panelPlacement() const noexcept override;
++  bool dropsFromBar() const override { return panelPlacement() == PanelPlacement::Floating; }
++  bool alignsToBarItem() const override;
+ 
+ private:
+-  struct ActionCountdownOverlay {
+-    Flex* root = nullptr;
+-    Box* scrim = nullptr;
+-    CountdownRing* ring = nullptr;
++  // Where an action sits: which menu column, and which entry of it (separators count).
++  struct MenuSlot {
++    std::size_t column = 0;
++    std::size_t row = 0;
+   };
+ 
+-  struct PendingCountdown {
+-    std::size_t index = 0;
+-    double remainingMs = 0.0;
+-    double totalMs = 0.0;
+-  };
+-
+-  static constexpr float kActionButtonMinHeight = 112.0F;
+-  static constexpr float kButtonMinWidth = 152.0F;
+-  static constexpr std::size_t kMaxColumns = 5;
+-
+   void doLayout(Renderer& renderer, float width, float height) override;
+   void doUpdate(Renderer& renderer) override;
+-  void onPanelCardOpacityChanged(float opacity) override;
+-  void armEntry(std::size_t index);
+-  void executeEntry(std::size_t index);
+-  void cancelCountdown();
++  void activateEntry(std::size_t index);
++  void moveSelection(std::size_t index);
+   void updateSelectionVisuals();
+-  void updateCountdownVisuals();
+-  void layoutCountdownOverlays(Renderer& renderer);
+-  void restoreEntryBadges();
+-  void hideCountdownOverlays();
+-  void attachCountdownOverlay(Button& button, ActionCountdownOverlay& overlay, float scale);
+-  void syncCountdownOverlayColors(std::size_t index);
++  void onMenuHighlight(std::size_t column);
+   std::vector<SessionPanelActionConfig> effectiveActions() const;
+-  Button* createActionButton(const SessionPanelActionConfig& cfg, std::size_t index, float scale);
+-  std::size_t entryCountForLayout() const;
+-  bool gridEnabled() const;
+-  std::size_t visibleColumnCount() const;
+-  std::size_t visibleRowCount() const;
++  std::size_t columnCount(std::size_t entryCount) const;
++  float menuWidth(std::size_t columns) const;
++  float menuHeight() const;
+ 
+-  GridView* m_rootLayout = nullptr;
++  Node* m_rootLayout = nullptr;
++  Node* m_menuRoot = nullptr;
++  std::vector<ContextMenuControl*> m_menus;
+   std::vector<SessionPanelActionConfig> m_visibleEntries;
+-  std::vector<Button*> m_visibleButtons;
+-  std::vector<ActionCountdownOverlay> m_countdownOverlays;
+-  std::vector<std::optional<std::string>> m_entryShortcutBadges;
++  std::vector<MenuSlot> m_menuSlots;
+   std::optional<std::size_t> m_selectedIndex;
+-  std::optional<PendingCountdown> m_pendingCountdown;
+   bool m_actionQueued = false;
++  bool m_syncingSelection = false;
+   ConfigService* m_config = nullptr;
+   SessionActionRunner* m_actionRunner = nullptr;
+ };

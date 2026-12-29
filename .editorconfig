@@ -25,6 +25,10 @@ trim_trailing_whitespace = false
 [.gitmodules]
 indent_style = tab
 
+# The GNU GPL is distributed verbatim, with centred headings.
+[GPL-3.0-LICENSE]
+indent_size = unset
+
 # Cargo generates platform lockfiles with its own canonical indentation.
 [Cargo-*.lock]
 indent_size = unset

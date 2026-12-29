@@ -1,0 +1,197 @@
+diff --git a/src/nautilus-column-utilities.c b/src/nautilus-column-utilities.c
+index 3d95cf4c652c..b2349f1c9138 100644
+--- a/src/nautilus-column-utilities.c
++++ b/src/nautilus-column-utilities.c
+@@ -75,6 +75,7 @@ get_builtin_columns (void)
+                                            "attribute", "size",
+                                            "label", _("Size"),
+                                            "description", _("The size of the file."),
++                                           "xalign", 1.0,
+                                            NULL));
+     columns = g_list_append (columns,
+                              g_object_new (NAUTILUS_TYPE_COLUMN,
+diff --git a/src/nautilus-name-cell.c b/src/nautilus-name-cell.c
+index 953c88e09dd5..054f98f808ef 100644
+--- a/src/nautilus-name-cell.c
++++ b/src/nautilus-name-cell.c
+@@ -341,11 +341,40 @@ on_label_query_tooltip (GtkWidget  *widget,
+     return FALSE;
+ }
+ 
++/* The list recycles its rows, so :nth-child() would change their shade while
++ * scrolling. Only the position tells which rows alternate. */
++static void
++update_alternate_row (NautilusNameCell *self)
++{
++    guint position = nautilus_view_cell_get_position (NAUTILUS_VIEW_CELL (self));
++
++    for (GtkWidget *widget = gtk_widget_get_parent (GTK_WIDGET (self));
++         widget != NULL;
++         widget = gtk_widget_get_parent (widget))
++    {
++        if (g_str_equal (gtk_widget_get_css_name (widget), "row"))
++        {
++            if (position % 2 == 1)
++            {
++                gtk_widget_add_css_class (widget, "alternate");
++            }
++            else
++            {
++                gtk_widget_remove_css_class (widget, "alternate");
++            }
++            return;
++        }
++    }
++}
++
+ static void
+ nautilus_name_cell_init (NautilusNameCell *self)
+ {
+     gtk_widget_init_template (GTK_WIDGET (self));
+ 
++    g_signal_connect (self, "notify::position", G_CALLBACK (update_alternate_row), NULL);
++    g_signal_connect (self, "notify::root", G_CALLBACK (update_alternate_row), NULL);
++
+     g_signal_connect (self, "notify::icon-size",
+                       G_CALLBACK (on_icon_size_changed), NULL);
+     g_signal_connect (self, "notify::scale-factor", G_CALLBACK (on_icon_size_changed), NULL);
+diff --git a/src/nautilus-sidebar.c b/src/nautilus-sidebar.c
+index 2938fe2f682e..04723413b59f 100644
+--- a/src/nautilus-sidebar.c
++++ b/src/nautilus-sidebar.c
+@@ -324,6 +324,34 @@ emit_drag_perform_drop (NautilusSidebar *sidebar,
+     g_signal_emit (sidebar, places_sidebar_signals[DRAG_PERFORM_DROP], 0,
+                    dest_file, source_file_list, action);
+ }
++
++static const char *
++section_title (NautilusSidebarSectionType section_type)
++{
++    switch (section_type)
++    {
++        case NAUTILUS_SIDEBAR_SECTION_BOOKMARKS:
++        {
++            return _("Favorites");
++        }
++
++        case NAUTILUS_SIDEBAR_SECTION_CLOUD:
++        {
++            return _("Cloud");
++        }
++
++        case NAUTILUS_SIDEBAR_SECTION_MOUNTS:
++        {
++            return _("Locations");
++        }
++
++        default:
++        {
++            return NULL;
++        }
++    }
++}
++
+ static void
+ list_box_header_func (GtkListBoxRow *row,
+                       GtkListBoxRow *before,
+@@ -331,7 +359,7 @@ list_box_header_func (GtkListBoxRow *row,
+ {
+     NautilusSidebarSectionType row_section_type;
+     NautilusSidebarSectionType before_section_type;
+-    GtkWidget *separator;
++    GtkWidget *heading;
+ 
+     gtk_list_box_row_set_header (row, NULL);
+ 
+@@ -347,8 +375,11 @@ list_box_header_func (GtkListBoxRow *row,
+ 
+     if (before && before_section_type != row_section_type)
+     {
+-        separator = gtk_separator_new (GTK_ORIENTATION_HORIZONTAL);
+-        gtk_list_box_row_set_header (row, separator);
++        /* A named section reads faster than a line between unnamed ones. */
++        heading = gtk_label_new (section_title (row_section_type));
++        gtk_label_set_xalign (GTK_LABEL (heading), 0.0);
++        gtk_widget_add_css_class (heading, "section-heading");
++        gtk_list_box_row_set_header (row, heading);
+     }
+ }
+ 
+diff --git a/src/resources/ui/nautilus-grid-cell.blp b/src/resources/ui/nautilus-grid-cell.blp
+index 244b1a5bc02d..13318d886dbe 100644
+--- a/src/resources/ui/nautilus-grid-cell.blp
++++ b/src/resources/ui/nautilus-grid-cell.blp
+@@ -27,6 +27,8 @@ template $NautilusGridCell: $NautilusViewCell {
+     ]
+ 
+     Label label {
++      // A selected name gets a plate no wider than the name.
++      halign: center;
+       has-tooltip: true;
+       ellipsize: middle;
+       justify: center;
+diff --git a/src/resources/ui/nautilus-history-controls.blp b/src/resources/ui/nautilus-history-controls.blp
+index f865151aba54..981a66c645cf 100644
+--- a/src/resources/ui/nautilus-history-controls.blp
++++ b/src/resources/ui/nautilus-history-controls.blp
+@@ -7,7 +7,11 @@ PopoverMenu forward_menu {}
+ 
+ template $NautilusHistoryControls: Adw.Bin {
+   child: Box {
+-    spacing: 6;
++    styles [
++      "toolbar-group",
++    ]
++
++    spacing: 1;
+ 
+     Button back_button {
+       tooltip-text: _("Back");
+diff --git a/src/resources/ui/nautilus-window.blp b/src/resources/ui/nautilus-window.blp
+index a955814c220d..cc61d5b59ce7 100644
+--- a/src/resources/ui/nautilus-window.blp
++++ b/src/resources/ui/nautilus-window.blp
+@@ -149,22 +149,30 @@ template $NautilusWindow: Adw.ApplicationWindow {
+ 
+             [top]
+             Adw.HeaderBar {
+-              [start]
+-              ToggleButton {
+-                tooltip-text: _("Search Everywhere");
+-                action-name: "slot.search-global";
+-                icon-name: "edit-find-symbolic";
+-              }
+ 
+-              title-widget: Adw.WindowTitle {
+-                title: _("Files");
+-              };
++              // The location bar already identifies the active page. Keep the
++              // rail narrow without removing its search or application menu.
++              title-widget: Box {};
+ 
+               [end]
+-              MenuButton {
+-                tooltip-text: _("Main Menu");
+-                icon-name: "open-menu-symbolic";
+-                menu-model: app_menu;
++              Box {
++                styles [
++                  "toolbar-group",
++                ]
++
++                spacing: 1;
++
++                ToggleButton {
++                  tooltip-text: _("Search Everywhere");
++                  action-name: "slot.search-global";
++                  icon-name: "edit-find-symbolic";
++                }
++
++                MenuButton {
++                  tooltip-text: _("Main Menu");
++                  icon-name: "open-menu-symbolic";
++                  menu-model: app_menu;
++                }
+               }
+             }
+ 

@@ -7,8 +7,10 @@ rembg and Python ONNX Runtime packages without disabling their upstream tests.
 It includes Uvicorn's standard extras and SQLAlchemy's asyncio extra, including
 Greenlet. If nixpkgs has no ARQ package, local ARQ and compatible Redis Python
 source recipes supply the job queue. [ARQ requires Redis below version 6](https://github.com/python-arq/arq/blob/v0.28.0/pyproject.toml);
-the current nixpkgs client is version 8. Both fallback recipes retire automatically
-when the incoming Python package set provides ARQ. Their import checks remain
+the current nixpkgs client is version 8. Both recipes stay outside the Python
+package set, because replacing its Redis client changes pip and would force every
+compiled dependency, including ONNX Runtime, to build locally. They retire
+automatically when the incoming Python package set provides ARQ. Their import checks remain
 enabled. Wardrowbe 1.12 validates Unix socket URLs and supplies ARQ's socket path
 natively, so the former Unix socket compatibility patch has been retired.
 
@@ -98,25 +100,10 @@ check is retired; its historical results do not establish current owner
 isolation or paging behavior. No schema change or deployment migration is
 required for this source correction.
 
-The 1.11 release requires SQLAlchemy 2.1. When the incoming Python set is older,
-the package uses a scoped stable source pin while preserving Nixpkgs' compiler,
-dependencies and tests. The paired updater refreshes that pin. The former
-application runtime-requirement check is retired; review the selected versions
-against the release requirements when updating. The override retires itself
-when Nixpkgs provides the pinned version or newer.
-
-The scoped compiler drops only Nixpkgs' Cython 3.3.0 backport of
-[PR 7970](https://github.com/cython/cython/pull/7970) when selecting 3.3.1 or
-newer. That release already guards unknown annotations and includes the
-[original pure-Python/.pxd regression](https://github.com/cython/cython/blob/3.3.1/tests/run/pure_pxd.srctree).
-Its native install check compiles and runs that upstream compiler-source
-fixture through Python's `doCheck`/`checkPhase` interface. Its launcher imports
-setuptools instead of the removed standard-library distutils; the fixture's
-compilation, runtime assertions and unknown-annotation case are unchanged.
-The focused check runs without the optional
-dependencies of Cython's otherwise-disabled full suite. SQLAlchemy then builds
-with the installed compiler. Other inherited compiler patches and
-SQLAlchemy's upstream tests remain enabled.
+Upstream has required SQLAlchemy 2.1 since release 1.11. Nixpkgs provides it, so
+the former SQLAlchemy and Cython source pins are retired and the recipe only
+checks the incoming version. Review the selected versions against the release
+requirements when updating.
 
 Wardrowbe 1.12 also requires Certifi 2026.10.19 or newer. The recipe requires
 the caller's Nixpkgs Certifi to be at least the reviewed 2026.10.23 version and

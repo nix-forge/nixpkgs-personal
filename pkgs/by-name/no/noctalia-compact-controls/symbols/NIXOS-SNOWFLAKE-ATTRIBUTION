@@ -1,0 +1,10 @@
+NixOS snowflake
+
+The "nixos" symbol is adapted from the NixOS logo by Tim Cuthbertson.
+
+Source: https://github.com/NixOS/nixos-artwork
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+Changes: the six lambdas are drawn in one colour, narrower than in the logo and
+with rounded corners, so that the gaps between them stay visible at small sizes.

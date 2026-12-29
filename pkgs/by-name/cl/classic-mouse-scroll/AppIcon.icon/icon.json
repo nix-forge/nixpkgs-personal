@@ -1,0 +1,41 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.9,0.9,0.9,1"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.1,0.1,0.1,1"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.1,0.1,0.1,1"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.9,0.9,0.9,1"
+              }
+            }
+          ],
+          "image-name": "mouse.svg",
+          "name": "Mouse"
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

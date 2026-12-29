@@ -59,8 +59,11 @@ git diff -- repos.json
 - Run the existing CI pipeline on that exact published commit. Its NUR matrix
   covers locked and current unstable Nixpkgs; native package builds are separate.
 - Review the complete committed tree against NUR's MIT declaration. The reviewed
-  notices are the root `LICENSE`, the OCR Capture, Finder Favorites and Steam CEF
-  helper MIT licenses, and Noctalia's `UPSTREAM-LICENSE`. The package sources and
+  notices are the root `LICENSE`, the MIT licenses in `notification-process` and
+  `homelab-iot-scripts`, and `LICENSE-lucide` in `classic-mouse-scroll`. The marks
+  in `noctalia-dark-app-icons` keep their Phosphor, Handy, Satty and GPL-3.0
+  notices, and the NixOS snowflake in `noctalia-compact-controls` keeps its
+  attribution; some of this artwork is not under MIT. The package sources and
   vendor payloads fetched during builds are distinct from these committed files.
 - Keep the existing hosted-build exclusions and disabled package-cache publishing.
   NUR membership does not supply missing upstream permissions.

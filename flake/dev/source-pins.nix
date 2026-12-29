@@ -24,7 +24,5 @@ pkgs.runCommand "source-pins"
   }
   ''
     python3 -B ${../../scripts/check_source_pins.py} "$specificationPath"
-    python3 -B ${../../scripts/check_artcraft_patch_lifecycle.py} \
-      "$specificationPath" ${../../docs/artcraft-patch-lifecycle.json} ${byName}
     touch "$out"
   ''

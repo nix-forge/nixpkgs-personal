@@ -3,7 +3,7 @@
 # shellcheck disable=SC2154
 runHook preInstall
 
-skill_root="$out/share/agent-skills"
+skill_root="$out/share/skills/@pname@"
 mkdir -p "$skill_root"
 install -Dm644 "$src/pstack/LICENSE" "$out/share/doc/@pname@/LICENSE"
 for source_skill in "$src"/pstack/skills/*; do

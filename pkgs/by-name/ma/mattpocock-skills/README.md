@@ -1,5 +1,7 @@
 # mattpocock-skills
 
+The package installs skills below `share/skills/mattpocock-skills`.
+
 Build the package on a platform listed in `package.nix`:
 
 ```sh

@@ -1,0 +1,5166 @@
+diff --git a/src/login/clock_face.cpp b/src/login/clock_face.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3fa5046ec8d1d3a32d39abfee957cbf2f0228875
+--- /dev/null
++++ b/src/login/clock_face.cpp
+@@ -0,0 +1,158 @@
++#include "login/clock_face.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <memory>
++#include <pango/pangocairo.h>
++#include <vector>
++
++namespace login {
++
++  namespace {
++
++    // Points, measured on the macOS 27 login window.
++    constexpr float kDateSize = 25.0F;
++    constexpr float kTimeSize = 125.0F;
++    constexpr float kDateToTimeTop = 26.0F; // from the date's middle to the digits' top
++    constexpr float kSideMargin = 14.0F;
++    constexpr float kBottomMargin = 14.0F;
++    constexpr float kBevel = 3.2F;
++
++    template <typename T> struct Unref {
++      void operator()(T* object) const { g_object_unref(object); }
++    };
++    using Layout = std::unique_ptr<PangoLayout, Unref<PangoLayout>>;
++
++    Layout makeLayout(cairo_t* cr, const std::string& text, const std::string& family, float size, int weight) {
++      Layout layout(pango_cairo_create_layout(cr));
++      PangoFontDescription* font = pango_font_description_new();
++      pango_font_description_set_family(font, family.c_str());
++      pango_font_description_set_weight(font, static_cast<PangoWeight>(weight));
++      pango_font_description_set_absolute_size(font, static_cast<double>(size) * PANGO_SCALE);
++      pango_layout_set_font_description(layout.get(), font);
++      pango_font_description_free(font);
++      pango_layout_set_text(layout.get(), text.data(), static_cast<int>(text.size()));
++      return layout;
++    }
++
++    PangoRectangle inkOf(PangoLayout* layout) {
++      PangoRectangle ink{};
++      pango_layout_get_pixel_extents(layout, &ink, nullptr);
++      return ink;
++    }
++
++    // Height of a capital above the baseline, which centres the date whatever letters it has.
++    double capHeight(cairo_t* cr, const std::string& family, float size, int weight) {
++      const Layout probe = makeLayout(cr, "H", family, size, weight);
++      return inkOf(probe.get()).height;
++    }
++
++    void drawOnBaseline(cairo_t* cr, PangoLayout* layout, double centerX, double baseline) {
++      const PangoRectangle ink = inkOf(layout);
++      cairo_move_to(
++          cr, std::round(centerX - ink.x - ink.width * 0.5),
++          std::round(baseline) - static_cast<double>(pango_layout_get_baseline(layout)) / PANGO_SCALE
++      );
++      pango_cairo_show_layout(cr, layout);
++    }
++
++    void boxBlur(std::vector<float>& image, int width, int height, int radius) {
++      std::vector<float> line(static_cast<std::size_t>(std::max(width, height)));
++      const float share = 1.0F / static_cast<float>(2 * radius + 1);
++      const auto pass = [&](std::size_t start, std::size_t step, int count) {
++        float sum = 0.0F;
++        const auto at = [&](int i) {
++          return image[start + static_cast<std::size_t>(std::clamp(i, 0, count - 1)) * step];
++        };
++        for (int i = -radius; i <= radius; ++i) {
++          sum += at(i);
++        }
++        for (int i = 0; i < count; ++i) {
++          line[static_cast<std::size_t>(i)] = sum * share;
++          sum += at(i + radius + 1) - at(i - radius);
++        }
++        for (int i = 0; i < count; ++i) {
++          image[start + static_cast<std::size_t>(i) * step] = line[static_cast<std::size_t>(i)];
++        }
++      };
++      const auto stride = static_cast<std::size_t>(width);
++      for (int round = 0; round < 2; ++round) {
++        for (int y = 0; y < height; ++y) {
++          pass(static_cast<std::size_t>(y) * stride, 1, width);
++        }
++        for (int x = 0; x < width; ++x) {
++          pass(static_cast<std::size_t>(x), stride, height);
++        }
++      }
++    }
++
++  } // namespace
++
++  GlyphMask renderClockFace(const ClockFaceText& text, float unit) {
++    cairo_surface_t* probeSurface = cairo_image_surface_create(CAIRO_FORMAT_A8, 1, 1);
++    cairo_t* probe = cairo_create(probeSurface);
++    const Layout probeDate = makeLayout(probe, text.date, text.family, kDateSize * unit, 600);
++    const Layout probeTime = makeLayout(probe, text.time, text.family, kTimeSize * unit, 660);
++    const double dateCap = capHeight(probe, text.family, kDateSize * unit, 600);
++    const double timeCap = capHeight(probe, text.family, kTimeSize * unit, 660);
++    const int inkWidth = std::max(inkOf(probeDate.get()).width, inkOf(probeTime.get()).width);
++    cairo_destroy(probe);
++    cairo_surface_destroy(probeSurface);
++
++    const double dateBaseline = kClockFaceDateCenter * unit + dateCap * 0.5;
++    const double timeBaseline = (kClockFaceDateCenter + kDateToTimeTop) * unit + timeCap;
++    GlyphMask mask;
++    // Even, so the middle of the text falls on the middle of an even surface.
++    mask.width = (inkWidth + static_cast<int>(2.0F * kSideMargin * unit) + 1) & ~1;
++    mask.height = static_cast<int>(std::ceil(timeBaseline + kBottomMargin * unit));
++
++    cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_A8, mask.width, mask.height);
++    cairo_t* cr = cairo_create(surface);
++    const Layout date = makeLayout(cr, text.date, text.family, kDateSize * unit, 600);
++    const Layout time = makeLayout(cr, text.time, text.family, kTimeSize * unit, 660);
++    drawOnBaseline(cr, date.get(), mask.width * 0.5, dateBaseline);
++    drawOnBaseline(cr, time.get(), mask.width * 0.5, timeBaseline);
++    cairo_destroy(cr);
++    cairo_surface_flush(surface);
++
++    const auto stride = static_cast<std::size_t>(cairo_image_surface_get_stride(surface));
++    const unsigned char* pixels = cairo_image_surface_get_data(surface);
++    const auto width = static_cast<std::size_t>(mask.width);
++    const auto height = static_cast<std::size_t>(mask.height);
++    std::vector<float> relief(width * height);
++    for (std::size_t y = 0; y < height; ++y) {
++      for (std::size_t x = 0; x < width; ++x) {
++        relief[y * width + x] = static_cast<float>(pixels[y * stride + x]) / 255.0F;
++      }
++    }
++    const int radius = std::max(1, static_cast<int>(std::lround(kBevel * unit * 0.5F)));
++    boxBlur(relief, mask.width, mask.height, radius);
++
++    // Only the digits are thick enough to be rounded.
++    const auto digitsTop = static_cast<std::size_t>((kClockFaceDateCenter + 0.7F * kDateToTimeTop) * unit);
++    const float steepest = 1.5F * static_cast<float>(radius);
++    mask.rgba.resize(width * height * 4);
++    for (std::size_t y = 0; y < height; ++y) {
++      const std::size_t above = y > 0 ? y - 1 : y;
++      const std::size_t below = y + 1 < height ? y + 1 : y;
++      for (std::size_t x = 0; x < width; ++x) {
++        const std::size_t left = x > 0 ? x - 1 : x;
++        const std::size_t right = x + 1 < width ? x + 1 : x;
++        const float dx = (relief[y * width + right] - relief[y * width + left]) * steepest;
++        const float dy = (relief[below * width + x] - relief[above * width + x]) * steepest;
++        const auto pack = [](float v) {
++          return static_cast<std::uint8_t>(std::lround(std::clamp(v * 0.5F + 0.5F, 0.0F, 1.0F) * 255.0F));
++        };
++        std::uint8_t* out = &mask.rgba[(y * width + x) * 4];
++        out[0] = pack(dx);
++        out[1] = pack(dy);
++        out[2] = y >= digitsTop ? 255 : 0;
++        out[3] = pixels[y * stride + x];
++      }
++    }
++    cairo_surface_destroy(surface);
++    return mask;
++  }
++
++} // namespace login
+diff --git a/src/login/clock_face.h b/src/login/clock_face.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..592b7109d8bdb691254bbb6c6c5b09a6b84aef53
+--- /dev/null
++++ b/src/login/clock_face.h
+@@ -0,0 +1,24 @@
++#pragma once
++
++#include "login/login_glass.h"
++
++#include <string>
++
++namespace login {
++
++  struct ClockFaceText {
++    std::string date;
++    std::string time;
++    std::string family;
++
++    bool operator==(const ClockFaceText&) const = default;
++  };
++
++  // The date above large digits, set as macOS 27 sets them. `unit` is buffer pixels per macOS
++  // point of the clock; the date's capitals start at the top of the returned mask, less its margin.
++  [[nodiscard]] GlyphMask renderClockFace(const ClockFaceText& text, float unit);
++
++  // From the mask's top edge to the middle of the date, in points.
++  inline constexpr float kClockFaceDateCenter = 24.0F;
++
++} // namespace login
+diff --git a/src/login/greetd_client.cpp b/src/login/greetd_client.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..82ec7447fb61143338760a51d9b1865e7067ea66
+--- /dev/null
++++ b/src/login/greetd_client.cpp
+@@ -0,0 +1,365 @@
++#include "login/greetd_client.h"
++
++#include "core/log.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <chrono>
++#include <cstring>
++#include <fcntl.h>
++#include <limits>
++#include <nlohmann/json.hpp>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++using json = nlohmann::json;
++
++namespace {
++  constexpr Logger kLog("greetd");
++  constexpr auto kWriteTimeout = std::chrono::seconds(1);
++
++  std::optional<GreetdError> parseError(const json& data) {
++    if (data.value("type", "") != "error") {
++      return std::nullopt;
++    }
++    const auto errorType = data.value("error_type", "error");
++    return GreetdError{
++        errorType == "auth_error" ? GreetdErrorType::AuthError : GreetdErrorType::Error,
++        data.value("description", "unknown error"),
++    };
++  }
++
++  GreetdAuthMessageType parseAuthMessageType(const std::string& type) {
++    if (type == "secret") {
++      return GreetdAuthMessageType::Secret;
++    }
++    if (type == "info") {
++      return GreetdAuthMessageType::Info;
++    }
++    if (type == "error") {
++      return GreetdAuthMessageType::Error;
++    }
++    return GreetdAuthMessageType::Visible;
++  }
++
++  std::optional<GreetdAuthMessage> parseAuthMessage(const json& data) {
++    if (data.value("type", "") != "auth_message") {
++      return std::nullopt;
++    }
++    GreetdAuthMessage msg;
++    msg.message = data.value("auth_message", "");
++    msg.type = parseAuthMessageType(data.value("auth_message_type", "visible"));
++    return msg;
++  }
++
++  bool parseSuccess(const json& data) { return data.value("type", "") == "success"; }
++
++  std::optional<GreetdResponse> parseResponse(const json& data) {
++    if (auto err = parseError(data)) {
++      GreetdResponse response;
++      response.type = GreetdResponseType::Error;
++      response.error = std::move(*err);
++      return response;
++    }
++    if (auto msg = parseAuthMessage(data)) {
++      GreetdResponse response;
++      response.type = GreetdResponseType::AuthMessage;
++      response.authMessage = std::move(*msg);
++      return response;
++    }
++    if (parseSuccess(data)) {
++      return GreetdResponse{};
++    }
++    return std::nullopt;
++  }
++} // namespace
++
++const char* greetdRequestTypeName(const GreetdRequestType type) noexcept {
++  switch (type) {
++  case GreetdRequestType::CreateSession:
++    return "create_session";
++  case GreetdRequestType::PostAuthMessageResponse:
++    return "post_auth_message_response";
++  case GreetdRequestType::StartSession:
++    return "start_session";
++  case GreetdRequestType::CancelSession:
++    return "cancel_session";
++  }
++  return "unknown";
++}
++
++GreetdClient::GreetdClient() = default;
++
++GreetdClient::~GreetdClient() { disconnect(); }
++
++bool GreetdClient::connect(const std::string& socketPath) {
++  m_socketFd = socket(AF_UNIX, SOCK_STREAM, 0);
++  if (m_socketFd < 0) {
++    kLog.error("failed to create socket: {}", strerror(errno));
++    return false;
++  }
++
++  struct sockaddr_un addr{};
++  addr.sun_family = AF_UNIX;
++  std::strncpy(addr.sun_path, socketPath.c_str(), sizeof(addr.sun_path) - 1);
++
++  if (::connect(m_socketFd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
++    kLog.error("failed to connect to greetd: {}", strerror(errno));
++    ::close(m_socketFd);
++    m_socketFd = -1;
++    return false;
++  }
++
++  // Non-blocking so the event loop never stalls on a slow PAM conversation.
++  const int flags = ::fcntl(m_socketFd, F_GETFL, 0);
++  if (flags < 0 || ::fcntl(m_socketFd, F_SETFL, flags | O_NONBLOCK) < 0) {
++    kLog.error("failed to set greetd socket non-blocking: {}", strerror(errno));
++    ::close(m_socketFd);
++    m_socketFd = -1;
++    return false;
++  }
++
++  kLog.info("connected to greetd at {}", socketPath);
++  return true;
++}
++
++void GreetdClient::disconnect() {
++  if (m_socketFd >= 0) {
++    ::close(m_socketFd);
++    m_socketFd = -1;
++  }
++  m_readBuffer.clear();
++  completeRequest();
++}
++
++bool GreetdClient::isConnected() const noexcept { return m_socketFd >= 0; }
++
++void GreetdClient::setRequestTimeout(const std::chrono::seconds timeout) noexcept { m_requestTimeout = timeout; }
++
++int GreetdClient::requestPollTimeoutMs() const noexcept {
++  if (!m_pendingRequest.has_value() || m_requestTimeout.count() <= 0) {
++    return -1;
++  }
++  const auto now = Clock::now();
++  if (now >= m_requestDeadline) {
++    return 0;
++  }
++  const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(m_requestDeadline - now).count();
++  return static_cast<int>(std::min<long long>(remaining, std::numeric_limits<int>::max()));
++}
++
++std::optional<GreetdRequestTimeout> GreetdClient::timedOutRequest() const noexcept {
++  if (!m_pendingRequest.has_value() || m_requestTimeout.count() <= 0) {
++    return std::nullopt;
++  }
++  const auto now = Clock::now();
++  if (now < m_requestDeadline) {
++    return std::nullopt;
++  }
++  return GreetdRequestTimeout{
++      .request = *m_pendingRequest,
++      .elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_requestStarted),
++  };
++}
++
++bool GreetdClient::writeAll(const void* data, std::size_t size) {
++  const auto* p = static_cast<const char*>(data);
++  std::size_t off = 0;
++  const auto deadline = Clock::now() + kWriteTimeout;
++  bool firstAttempt = true;
++  while (off < size) {
++    if (!firstAttempt && Clock::now() >= deadline) {
++      return false;
++    }
++    firstAttempt = false;
++    const ssize_t n = ::send(m_socketFd, p + off, size - off, MSG_NOSIGNAL);
++    if (n > 0) {
++      off += static_cast<std::size_t>(n);
++      continue;
++    }
++    if (n < 0 && errno == EINTR) {
++      continue;
++    }
++    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
++      const auto now = Clock::now();
++      if (now >= deadline) {
++        return false;
++      }
++      const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
++      pollfd pfd{m_socketFd, POLLOUT, 0};
++      const int timeoutMs = static_cast<int>(std::min<long long>(remaining, std::numeric_limits<int>::max()));
++      const int pollResult = ::poll(&pfd, 1, timeoutMs);
++      if (pollResult > 0 && (pfd.revents & POLLOUT) != 0) {
++        continue;
++      }
++      if (pollResult < 0 && errno == EINTR) {
++        continue;
++      }
++      return false;
++    }
++    return false;
++  }
++  return true;
++}
++
++bool GreetdClient::sendRequest(const std::string& request, const GreetdRequestType type) {
++  if (m_socketFd < 0) {
++    m_lastError = {GreetdErrorType::Error, "not connected to greetd"};
++    return false;
++  }
++  if (m_pendingRequest.has_value()) {
++    m_lastError = {GreetdErrorType::Error, "another greetd request is already in progress"};
++    return false;
++  }
++
++  const std::uint32_t len = static_cast<std::uint32_t>(request.size());
++  std::string frame(sizeof(len), '\0');
++  std::memcpy(frame.data(), &len, sizeof(len));
++  frame.append(request);
++  const bool written = writeAll(frame.data(), frame.size());
++  // It may hold a password.
++  explicit_bzero(frame.data(), frame.size());
++  if (!written) {
++    // A partial stream frame cannot be recovered. Close it so callers fail
++    // closed instead of issuing another request on a corrupted connection.
++    disconnect();
++    m_lastError = {GreetdErrorType::Error, "failed to send request"};
++    return false;
++  }
++  m_lastError.reset();
++  m_pendingRequest = type;
++  m_requestStarted = Clock::now();
++  m_requestDeadline = m_requestStarted + m_requestTimeout;
++  return true;
++}
++
++void GreetdClient::drainSocket() {
++  char chunk[4096];
++  for (;;) {
++    const ssize_t n = ::recv(m_socketFd, chunk, sizeof(chunk), 0);
++    if (n > 0) {
++      m_readBuffer.append(chunk, static_cast<std::size_t>(n));
++      continue;
++    }
++    if (n == 0) {
++      m_lastError = {GreetdErrorType::Error, "greetd closed the connection"};
++      return;
++    }
++    if (errno == EINTR) {
++      continue;
++    }
++    if (errno == EAGAIN || errno == EWOULDBLOCK) {
++      return;
++    }
++    m_lastError = {GreetdErrorType::Error, std::string("greetd read failed: ") + strerror(errno)};
++    return;
++  }
++}
++
++std::optional<GreetdResponse> GreetdClient::extractFrame() {
++  if (m_readBuffer.size() < sizeof(std::uint32_t)) {
++    return std::nullopt;
++  }
++  std::uint32_t len = 0;
++  std::memcpy(&len, m_readBuffer.data(), sizeof(len));
++  if (m_readBuffer.size() < sizeof(len) + len) {
++    return std::nullopt;
++  }
++
++  const std::string payload = m_readBuffer.substr(sizeof(len), len);
++  m_readBuffer.erase(0, sizeof(len) + len);
++
++  try {
++    const json data = json::parse(payload);
++    if (auto resp = parseResponse(data)) {
++      return resp;
++    }
++    m_lastError = {GreetdErrorType::Error, "unexpected greetd response"};
++    kLog.error("unexpected response: {}", data.dump());
++    return std::nullopt;
++  } catch (const std::exception& e) {
++    m_lastError = {GreetdErrorType::Error, "failed to parse response"};
++    kLog.error("failed to parse response: {}", e.what());
++    return std::nullopt;
++  }
++}
++
++std::optional<GreetdResponse> GreetdClient::readMessage() {
++  m_lastError.reset();
++  if (m_socketFd < 0) {
++    m_lastError = {GreetdErrorType::Error, "not connected to greetd"};
++    return std::nullopt;
++  }
++
++  // A complete frame may already be buffered from a previous drain.
++  if (auto frame = extractFrame()) {
++    completeRequest();
++    return frame;
++  }
++  drainSocket();
++  auto frame = extractFrame();
++  if (frame.has_value()) {
++    completeRequest();
++    // A complete response and EOF can arrive in the same drain. Deliver the
++    // response first; a subsequent read will observe the closed connection.
++    m_lastError.reset();
++  }
++  return frame;
++}
++
++void GreetdClient::completeRequest() noexcept { m_pendingRequest.reset(); }
++
++bool GreetdClient::requestCreateSession(const std::string& username) {
++  json req;
++  req["type"] = "create_session";
++  req["username"] = username;
++  return sendRequest(req.dump(), GreetdRequestType::CreateSession);
++}
++
++bool GreetdClient::requestPostAuthData(const std::optional<std::string>& data) {
++  json req;
++  req["type"] = "post_auth_message_response";
++  if (data.has_value()) {
++    req["response"] = *data;
++  }
++  std::string request = req.dump();
++  const bool sent = sendRequest(request, GreetdRequestType::PostAuthMessageResponse);
++  explicit_bzero(request.data(), request.size());
++  if (data.has_value()) {
++    auto& response = req["response"].get_ref<std::string&>();
++    explicit_bzero(response.data(), response.size());
++  }
++  return sent;
++}
++
++bool GreetdClient::requestStartSession(const GreetdSessionCommand& command) {
++  json req;
++  req["type"] = "start_session";
++
++  // cmd must be a flat array: ["command", "arg1", "arg2", ...]
++  json cmdArray = json::array();
++  cmdArray.push_back(command.command);
++  for (const auto& arg : command.arguments) {
++    cmdArray.push_back(arg);
++  }
++  req["cmd"] = cmdArray;
++
++  // env must be an array of "KEY=VALUE" strings
++  if (!command.environment.empty()) {
++    json envArray = json::array();
++    for (const auto& entry : command.environment) {
++      envArray.push_back(entry.key + "=" + entry.value);
++    }
++    req["env"] = envArray;
++  }
++
++  return sendRequest(req.dump(), GreetdRequestType::StartSession);
++}
++
++bool GreetdClient::requestCancelSession() {
++  json req;
++  req["type"] = "cancel_session";
++  return sendRequest(req.dump(), GreetdRequestType::CancelSession);
++}
+diff --git a/src/login/greetd_client.h b/src/login/greetd_client.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..41b6f59627beb22e3829d047345fc1f363d2effe
+--- /dev/null
++++ b/src/login/greetd_client.h
+@@ -0,0 +1,127 @@
++#pragma once
++
++#include <chrono>
++#include <cstdint>
++#include <functional>
++#include <optional>
++#include <string>
++#include <vector>
++
++struct GreetdSession {
++  std::int64_t id = -1;
++};
++
++enum class GreetdAuthMessageType {
++  Visible,
++  Secret,
++  Info,
++  Error,
++};
++
++struct GreetdAuthMessage {
++  GreetdAuthMessageType type = GreetdAuthMessageType::Visible;
++  std::string message;
++};
++
++struct GreetdEnvironmentEntry {
++  std::string key;
++  std::string value;
++};
++
++struct GreetdSessionCommand {
++  std::string command;
++  std::vector<std::string> arguments;
++  std::vector<GreetdEnvironmentEntry> environment;
++};
++
++enum class GreetdErrorType {
++  AuthError,
++  Error,
++};
++
++struct GreetdError {
++  GreetdErrorType type = GreetdErrorType::Error;
++  std::string description;
++};
++
++enum class GreetdResponseType {
++  AuthMessage, // greetd wants input or has a message to show
++  Success,
++  Error,
++};
++
++// authMessage or error is set depending on `type`.
++struct GreetdResponse {
++  GreetdResponseType type = GreetdResponseType::Success;
++  GreetdAuthMessage authMessage;
++  GreetdError error;
++};
++
++enum class GreetdRequestType : std::uint8_t {
++  CreateSession,
++  PostAuthMessageResponse,
++  StartSession,
++  CancelSession,
++};
++
++struct GreetdRequestTimeout {
++  GreetdRequestType request = GreetdRequestType::CreateSession;
++  std::chrono::milliseconds elapsed{0};
++};
++
++[[nodiscard]] const char* greetdRequestTypeName(GreetdRequestType type) noexcept;
++
++// Event-driven greetd IPC client: requests are written without blocking, replies
++// are drained by readMessage() when the caller's event loop sees the fd readable.
++class GreetdClient {
++public:
++  GreetdClient();
++  ~GreetdClient();
++
++  bool connect(const std::string& socketPath);
++  void disconnect();
++  [[nodiscard]] bool isConnected() const noexcept;
++
++  // A timeout of zero disables the watchdog. The timeout is applied to each
++  // request independently and is rearmed after every successful write.
++  void setRequestTimeout(std::chrono::seconds timeout) noexcept;
++  [[nodiscard]] int requestPollTimeoutMs() const noexcept;
++  [[nodiscard]] std::optional<GreetdRequestTimeout> timedOutRequest() const noexcept;
++
++  // Socket fd for integration into a poll()/epoll loop, or -1 when disconnected.
++  [[nodiscard]] int fd() const noexcept { return m_socketFd; }
++
++  // True while a request has been written and its reply has not been read yet.
++  [[nodiscard]] bool requestInFlight() const noexcept { return m_pendingRequest.has_value(); }
++
++  // Write a request without waiting for its reply. False on write failure.
++  bool requestCreateSession(const std::string& username);
++  // nullopt acknowledges an informational message; an empty string answers a prompt.
++  bool requestPostAuthData(const std::optional<std::string>& data);
++  bool requestStartSession(const GreetdSessionCommand& command);
++  bool requestCancelSession();
++
++  // Next parsed reply, or nullopt when no full frame is buffered (call until it
++  // returns nullopt). Also nullopt with lastError() set on socket/parse failure.
++  std::optional<GreetdResponse> readMessage();
++
++  // Get the last error
++  [[nodiscard]] const std::optional<GreetdError>& lastError() const noexcept { return m_lastError; }
++
++private:
++  using Clock = std::chrono::steady_clock;
++
++  bool sendRequest(const std::string& request, GreetdRequestType type);
++  bool writeAll(const void* data, std::size_t size);
++  void drainSocket();
++  std::optional<GreetdResponse> extractFrame();
++  void completeRequest() noexcept;
++
++  int m_socketFd = -1;
++  std::string m_readBuffer;
++  std::optional<GreetdError> m_lastError;
++  std::chrono::seconds m_requestTimeout{60};
++  std::optional<GreetdRequestType> m_pendingRequest;
++  Clock::time_point m_requestStarted{};
++  Clock::time_point m_requestDeadline{};
++};
+diff --git a/src/login/greeter_app.cpp b/src/login/greeter_app.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..db70fa2c86ee66653041283da1931e8f952978c3
+--- /dev/null
++++ b/src/login/greeter_app.cpp
+@@ -0,0 +1,391 @@
++#include "login/greeter_app.h"
++
++#include "core/log.h"
++#include "i18n/i18n.h"
++#include "login/login_users.h"
++#include "wayland/toplevel_surface.h"
++#include "xdg-shell-client-protocol.h"
++
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <exception>
++#include <filesystem>
++#include <fstream>
++#include <nlohmann/json.hpp>
++#include <optional>
++#include <unistd.h>
++#include <utility>
++
++namespace login {
++
++  namespace {
++
++    constexpr Logger kLog("greeter");
++
++    // In a row, without an answer in between.
++    constexpr int kFailuresAllowed = 3;
++    constexpr std::chrono::seconds kGiveUpAfter{8};
++
++  } // namespace
++
++  // greetd's socket and its deadline in the loop.
++  class GreeterApp::Socket final : public PollSource {
++  public:
++    explicit Socket(GreeterApp& app) : m_app(app) {}
++
++    int pollTimeoutMs() const override { return m_app.m_client.requestPollTimeoutMs(); }
++    void dispatch(const std::vector<pollfd>& /*fds*/, std::size_t /*start*/) override { m_app.readReplies(); }
++
++  protected:
++    void doAddPollFds(std::vector<pollfd>& fds) override {
++      if (m_app.m_client.isConnected()) {
++        fds.push_back({.fd = m_app.m_client.fd(), .events = POLLIN, .revents = 0});
++      }
++    }
++
++  private:
++    GreeterApp& m_app;
++  };
++
++  GreeterApp::GreeterApp(Config config)
++      : App(std::move(config), Mode::Login), m_sessions(greeter::discoverSessions()),
++        m_socket(std::make_unique<Socket>(*this)) {
++    loadState();
++    m_model.users = loginUsers(m_config.userIcons);
++    const auto findUser = [this](const std::string& name) -> std::optional<std::size_t> {
++      const auto found = std::ranges::find(m_model.users, name, &User::name);
++      return found == m_model.users.end() ? std::nullopt : std::optional<std::size_t>(found - m_model.users.begin());
++    };
++    m_model.selectedUser = findUser(m_lastUser);
++    if (!m_model.selectedUser.has_value()) {
++      m_model.selectedUser = findUser(m_config.defaultUser);
++    }
++    if (!m_model.selectedUser.has_value() && m_model.users.size() == 1) {
++      m_model.selectedUser = 0;
++    }
++
++    for (const auto& session : m_sessions) {
++      m_model.sessions.push_back(session.name);
++    }
++    auto session = greeter::findSessionIndex(m_sessions, m_lastSession);
++    if (!session.has_value()) {
++      session = greeter::findSessionIndex(m_sessions, m_config.defaultSession);
++    }
++    m_model.selectedSession = session.value_or(0);
++    resetField();
++  }
++
++  GreeterApp::~GreeterApp() = default;
++
++  bool GreeterApp::connectToGreetd() {
++    const char* path = std::getenv("GREETD_SOCK");
++    return path != nullptr && m_client.connect(path);
++  }
++
++  bool GreeterApp::start() {
++    m_client.setRequestTimeout(m_config.requestTimeout);
++    if (!connectToGreetd()) {
++      // Still a window: a black screen would not say what is wrong.
++      fail("no connection");
++    }
++    syncWindows();
++    return true;
++  }
++
++  std::unique_ptr<Surface> GreeterApp::createSurface(Window& window) {
++    auto surface = std::make_unique<ToplevelSurface>(m_wayland);
++    surface->setRoleLifecycleCallbacks(
++        [output = window.output](xdg_toplevel* toplevel) { xdg_toplevel_set_fullscreen(toplevel, output); }, {}
++    );
++    connect(window, *surface);
++    const auto* info = m_wayland.findOutputByWl(window.output);
++    const ToplevelSurfaceConfig config{
++        .width = static_cast<std::uint32_t>(std::max(info != nullptr ? info->effectiveLogicalWidth() : 0, 640)),
++        .height = static_cast<std::uint32_t>(std::max(info != nullptr ? info->effectiveLogicalHeight() : 0, 400)),
++        .title = "Login",
++        .appId = "dev.noctalia.Login",
++    };
++    if (!surface->initialize(window.output, config)) {
++      return nullptr;
++    }
++    return surface;
++  }
++
++  std::vector<PollSource*> GreeterApp::sources() { return {m_socket.get()}; }
++
++  void GreeterApp::finish() {
++    if (m_started) {
++      // greetd waits for this program to end. A graphics driver that fails while the windows
++      // close would look like a failed login screen, and another one would start.
++      std::fflush(nullptr);
++      _exit(0);
++    }
++  }
++
++  void GreeterApp::submit() {
++    if (m_model.busy || m_model.unavailable || !m_model.selectedUser.has_value()) {
++      return;
++    }
++    if (m_step == Step::Starting || (m_step == Step::Checking && !m_stale)) {
++      return;
++    }
++    m_wayland.stopKeyRepeat();
++    m_model.busy = true;
++    m_model.message.clear();
++    refresh();
++    if (m_step == Step::Asking && !m_stale) {
++      answer(m_model.password);
++      return;
++    }
++    // Not every account has a password, so Return in an empty field opens a session too. While the
++    // session of another user is being closed, onReply() opens this one.
++    m_armed = !m_model.password.empty();
++    if (m_step == Step::Idle) {
++      openSession();
++    }
++  }
++
++  void GreeterApp::selectUser(std::size_t index) {
++    if (index >= m_model.users.size() || m_model.selectedUser == index || m_step == Step::Starting) {
++      return;
++    }
++    m_model.selectedUser = index;
++    cancel();
++    resetField();
++    refresh();
++  }
++
++  void GreeterApp::showUsers() {
++    m_model.selectedUser.reset();
++    cancel();
++    resetField();
++    refresh();
++  }
++
++  void GreeterApp::selectSession(std::size_t index) {
++    if (index < m_sessions.size()) {
++      m_model.selectedSession = index;
++      refresh();
++    }
++  }
++
++  void GreeterApp::resetField() {
++    clearSecret(m_model.password);
++    m_armed = false;
++    m_model.busy = false;
++    m_model.echo = false;
++    m_model.placeholder = i18n::tr("login.enter-password");
++    if (!m_model.unavailable) {
++      m_model.message.clear();
++    }
++  }
++
++  void GreeterApp::openSession() {
++    m_step = Step::Checking;
++    if (!m_client.requestCreateSession(m_model.users[*m_model.selectedUser].name)) {
++      fail("create_session was not sent");
++    }
++  }
++
++  void GreeterApp::answer(const std::optional<std::string>& text) {
++    m_step = Step::Checking;
++    const bool sent = m_client.requestPostAuthData(text);
++    if (text.has_value()) {
++      m_armed = false;
++      clearSecret(m_model.password);
++    }
++    if (!sent) {
++      fail("an answer was not sent");
++    }
++  }
++
++  void GreeterApp::cancel() {
++    if (m_step == Step::Idle || m_step == Step::Cancelling || !m_client.isConnected()) {
++      return;
++    }
++    if (m_client.requestInFlight()) {
++      m_stale = true;
++      return;
++    }
++    m_stale = false;
++    m_step = Step::Cancelling;
++    if (!m_client.requestCancelSession()) {
++      fail("cancel_session was not sent");
++    }
++  }
++
++  void GreeterApp::startSession() {
++    const auto& session = m_sessions[m_model.selectedSession];
++    const std::vector<std::string> argv = greeter::sessionArgv(session);
++    if (argv.empty()) {
++      m_model.message = i18n::tr("login.session-failed", "reason", session.name);
++      m_model.busy = false;
++      cancel();
++      refresh();
++      return;
++    }
++    m_step = Step::Starting;
++    const GreetdSessionCommand command{
++        .command = argv.front(),
++        .arguments = {argv.begin() + 1, argv.end()},
++        .environment = greeter::sessionStartEnvironment(session),
++    };
++    if (!m_client.requestStartSession(command)) {
++      fail("start_session was not sent");
++    }
++  }
++
++  void GreeterApp::readReplies() {
++    while (m_client.isConnected()) {
++      const auto reply = m_client.readMessage();
++      if (!reply.has_value()) {
++        if (const auto& error = m_client.lastError(); error.has_value()) {
++          fail(error->description);
++        } else if (const auto late = m_client.timedOutRequest(); late.has_value()) {
++          fail(greetdRequestTypeName(late->request) + std::string(" was not answered"));
++        }
++        return;
++      }
++      onReply(*reply);
++    }
++  }
++
++  void GreeterApp::onReply(const GreetdResponse& reply) {
++    if (m_step != Step::Cancelling) {
++      m_failures = 0;
++    }
++    if (m_step == Step::Cancelling) {
++      // An error means that there was no session left to cancel.
++      m_step = Step::Idle;
++      if (m_model.busy) {
++        openSession();
++      }
++      return;
++    }
++    if (m_stale) {
++      cancel();
++      return;
++    }
++
++    switch (reply.type) {
++    case GreetdResponseType::AuthMessage:
++      onQuestion(reply.authMessage);
++      break;
++    case GreetdResponseType::Success:
++      if (m_step == Step::Starting) {
++        kLog.info("session started");
++        m_started = true;
++        try {
++          saveState();
++        } catch (const std::exception& error) {
++          kLog.warn("could not remember the user: {}", error.what());
++        }
++        leave([this] { quit(0); });
++      } else {
++        startSession();
++      }
++      break;
++    case GreetdResponseType::Error:
++      if (m_step == Step::Starting) {
++        kLog.error("start_session: {}", reply.error.description);
++        resetField();
++        m_model.message = i18n::tr("login.session-failed", "reason", reply.error.description);
++        refresh();
++      } else {
++        kLog.info("not logged in: {}", reply.error.description);
++        const bool wrong = reply.error.type == GreetdErrorType::AuthError;
++        resetField();
++        refuse(wrong ? i18n::tr("login.wrong-password") : reply.error.description);
++      }
++      cancel();
++      break;
++    }
++  }
++
++  void GreeterApp::onQuestion(const GreetdAuthMessage& question) {
++    switch (question.type) {
++    case GreetdAuthMessageType::Info:
++    case GreetdAuthMessageType::Error:
++      m_model.message = question.message;
++      refresh();
++      answer(std::nullopt);
++      return;
++    case GreetdAuthMessageType::Secret:
++      if (m_armed) {
++        answer(m_model.password);
++        return;
++      }
++      break;
++    case GreetdAuthMessageType::Visible:
++      break;
++    }
++
++    // A question of its own, such as a one-time code or a new password.
++    m_step = Step::Asking;
++    std::string text = question.message;
++    while (!text.empty() && (text.back() == ' ' || text.back() == ':')) {
++      text.pop_back();
++    }
++    clearSecret(m_model.password);
++    m_armed = false;
++    m_model.busy = false;
++    m_model.echo = question.type == GreetdAuthMessageType::Visible;
++    m_model.placeholder = text.empty() || text == "Password" ? i18n::tr("login.enter-password") : text;
++    refresh();
++  }
++
++  // A reply that comes late could belong to anyone, so the connection goes with it. A new one
++  // starts by cancelling, as greetd keeps the half-made session. When that does not help, the
++  // program ends and the host starts another greeter.
++  void GreeterApp::fail(const std::string& reason) {
++    kLog.error("greetd: {}", reason);
++    m_client.disconnect();
++    m_step = Step::Idle;
++    m_stale = false;
++    resetField();
++    if (++m_failures <= kFailuresAllowed && connectToGreetd() && m_client.requestCancelSession()) {
++      m_step = Step::Cancelling;
++      m_model.message = i18n::tr("login.check-failed");
++      refresh();
++      return;
++    }
++    m_client.disconnect();
++    m_model.unavailable = true;
++    m_model.message = i18n::tr("login.ask-administrator");
++    m_giveUpTimer.start(kGiveUpAfter, [this] { quit(1); });
++    refresh();
++  }
++
++  void GreeterApp::loadState() {
++    std::ifstream file(m_config.stateFile);
++    const auto data = nlohmann::json::parse(file, nullptr, false);
++    if (data.is_object()) {
++      m_lastUser = data.contains("user") && data["user"].is_string() ? data["user"].get<std::string>() : "";
++      m_lastSession = data.contains("session") && data["session"].is_string() ? data["session"].get<std::string>() : "";
++    }
++  }
++
++  void GreeterApp::saveState() const {
++    if (m_config.stateFile.empty() || !m_model.selectedUser.has_value()) {
++      return;
++    }
++    const nlohmann::json data{
++        {"user", m_model.users[*m_model.selectedUser].name},
++        {"session", m_sessions[m_model.selectedSession].name},
++    };
++    const std::string partial = m_config.stateFile + ".new";
++    std::error_code error;
++    std::ofstream file(partial, std::ios::trunc);
++    file << data.dump() << '\n';
++    file.close();
++    if (file) {
++      std::filesystem::rename(partial, m_config.stateFile, error);
++    }
++    if (!file || error) {
++      kLog.warn("could not remember the user in {}", m_config.stateFile);
++    }
++  }
++
++} // namespace login
+diff --git a/src/login/greeter_app.h b/src/login/greeter_app.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..72a019b3edb6ceaa09169b852486341403ec05f5
+--- /dev/null
++++ b/src/login/greeter_app.h
+@@ -0,0 +1,73 @@
++#pragma once
++
++#include "core/timer_manager.h"
++#include "login/greetd_client.h"
++#include "login/greeter_sessions.h"
++#include "login/login_app.h"
++
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <vector>
++
++namespace login {
++
++  // The login screen. It asks greetd to check the password and to start the session, and ends
++  // with status 0 when greetd has taken the session over.
++  class GreeterApp final : public App {
++  public:
++    explicit GreeterApp(Config config);
++    ~GreeterApp() override;
++
++  protected:
++    bool start() override;
++    std::unique_ptr<Surface> createSurface(Window& window) override;
++    std::vector<PollSource*> sources() override;
++    void finish() override;
++
++    void submit() override;
++    void selectUser(std::size_t index) override;
++    void showUsers() override;
++    void selectSession(std::size_t index) override;
++
++  private:
++    class Socket;
++
++    // greetd answers one request at a time, in order.
++    enum class Step : std::uint8_t {
++      Idle,     // no session is open
++      Checking, // a password or an acknowledgement is with greetd
++      Asking,   // greetd waits for an answer from the user
++      Cancelling,
++      Starting,
++    };
++
++    bool connectToGreetd();
++    void readReplies();
++    void onReply(const GreetdResponse& reply);
++    void onQuestion(const GreetdAuthMessage& question);
++    void openSession();
++    void answer(const std::optional<std::string>& text);
++    void startSession();
++    void cancel();
++    void resetField();
++    void fail(const std::string& reason);
++    void loadState();
++    void saveState() const;
++
++    std::vector<greeter::SessionOption> m_sessions;
++    GreetdClient m_client;
++    std::unique_ptr<Socket> m_socket;
++    Step m_step = Step::Idle;
++    // The user pressed Return and nothing was sent yet: the next question gets this password.
++    bool m_armed = false;
++    // The reply that is due belongs to a user who is no longer selected.
++    bool m_stale = false;
++    int m_failures = 0;
++    bool m_started = false;
++    Timer m_giveUpTimer;
++    std::string m_lastUser;
++    std::string m_lastSession;
++  };
++
++} // namespace login
+diff --git a/src/login/greeter_sessions.cpp b/src/login/greeter_sessions.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..04ee8d8dc6c8b42da46dbcda2d909055b4ee1eb3
+--- /dev/null
++++ b/src/login/greeter_sessions.cpp
+@@ -0,0 +1,293 @@
++#include "login/greeter_sessions.h"
++
++#include <algorithm>
++#include <cctype>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++#include <string_view>
++#include <unordered_set>
++#include <vector>
++
++namespace {
++
++  std::string trim(std::string value) {
++    const auto begin = value.find_first_not_of(" \t\r\n");
++    if (begin == std::string::npos) {
++      return {};
++    }
++    const auto end = value.find_last_not_of(" \t\r\n");
++    return value.substr(begin, end - begin + 1);
++  }
++
++  std::string sanitizeDesktopExec(const std::string& exec) {
++    std::istringstream stream(exec);
++    std::string token;
++    std::string out;
++    while (stream >> token) {
++      if (!token.empty() && token[0] == '%') {
++        continue;
++      }
++      if (!out.empty()) {
++        out.push_back(' ');
++      }
++      out += token;
++    }
++    return trim(out);
++  }
++
++  [[nodiscard]] bool equalsIgnoreCase(std::string_view a, std::string_view b) {
++    if (a.size() != b.size()) {
++      return false;
++    }
++    for (std::size_t i = 0; i < a.size(); ++i) {
++      if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  [[nodiscard]] std::string sessionNameKey(std::string_view name) {
++    std::string key;
++    key.reserve(name.size());
++    for (const char ch : name) {
++      key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
++    }
++    return key;
++  }
++
++  void appendSearchDirectory(
++      std::vector<std::filesystem::path>& dirs, std::unordered_set<std::string>& seen, const std::filesystem::path& dir
++  ) {
++    std::error_code ec;
++    if (!std::filesystem::exists(dir, ec) || ec) {
++      return;
++    }
++
++    const std::filesystem::path canonical = std::filesystem::weakly_canonical(dir, ec);
++    const std::string key = ec ? dir.string() : canonical.string();
++    if (!seen.insert(key).second) {
++      return;
++    }
++    dirs.push_back(dir);
++  }
++
++  [[nodiscard]] std::vector<std::filesystem::path> sessionSearchDirectories(std::string_view subdir) {
++    std::vector<std::filesystem::path> dirs;
++    std::unordered_set<std::string> seen;
++    seen.reserve(8);
++
++    appendSearchDirectory(dirs, seen, std::filesystem::path("/usr/local/share") / subdir);
++    appendSearchDirectory(dirs, seen, std::filesystem::path("/usr/share") / subdir);
++    appendSearchDirectory(dirs, seen, std::filesystem::path("/run/current-system/sw/share") / subdir);
++
++    const char* xdgDataDirs = std::getenv("XDG_DATA_DIRS");
++    const std::string_view xdgValue =
++        xdgDataDirs != nullptr ? std::string_view(xdgDataDirs) : std::string_view("/usr/local/share:/usr/share");
++
++    std::size_t start = 0;
++    while (start <= xdgValue.size()) {
++      const std::size_t end = xdgValue.find(':', start);
++      const std::string base = trim(std::string(xdgValue.substr(start, end - start)));
++      if (!base.empty()) {
++        appendSearchDirectory(dirs, seen, std::filesystem::path(base) / subdir);
++      }
++      if (end == std::string_view::npos) {
++        break;
++      }
++      start = end + 1;
++    }
++
++    return dirs;
++  }
++
++  [[nodiscard]] bool parseDesktopBool(std::string_view value) {
++    return equalsIgnoreCase(trim(std::string(value)), "true");
++  }
++
++  // DesktopNames is a ;-list; XDG_CURRENT_DESKTOP uses : separators.
++  [[nodiscard]] std::string desktopNamesToXdgCurrentDesktop(std::string_view desktopNames) {
++    std::string out;
++    std::size_t begin = 0;
++    while (begin <= desktopNames.size()) {
++      const std::size_t end = desktopNames.find(';', begin);
++      const std::string part = trim(
++          std::string(desktopNames.substr(begin, end == std::string_view::npos ? std::string_view::npos : end - begin))
++      );
++      if (!part.empty()) {
++        if (!out.empty()) {
++          out.push_back(':');
++        }
++        out += part;
++      }
++      if (end == std::string_view::npos) {
++        break;
++      }
++      begin = end + 1;
++    }
++    return out;
++  }
++
++  [[nodiscard]] std::string firstDesktopName(std::string_view desktopNames) {
++    const std::string current = desktopNamesToXdgCurrentDesktop(desktopNames);
++    if (current.empty()) {
++      return {};
++    }
++    const std::size_t colon = current.find(':');
++    return colon == std::string::npos ? current : current.substr(0, colon);
++  }
++
++  void discoverSessionsInDirectory(
++      const std::filesystem::path& dir, std::vector<greeter::SessionOption>& sessions,
++      std::unordered_set<std::string>& seenNames, std::string_view sessionType
++  ) {
++    std::error_code ec;
++    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
++      if (ec || entry.is_directory()) {
++        continue;
++      }
++      if (entry.path().extension() != ".desktop") {
++        continue;
++      }
++
++      std::ifstream in(entry.path());
++      if (!in.is_open()) {
++        continue;
++      }
++
++      std::string line;
++      std::string name;
++      std::string exec;
++      std::string desktopNames;
++      bool hidden = false;
++      bool noDisplay = false;
++      bool entryGroup = false;
++      while (std::getline(in, line)) {
++        // Actions have groups of their own, with their own Name and Exec.
++        if (line.starts_with('[')) {
++          entryGroup = trim(line) == "[Desktop Entry]";
++        } else if (!entryGroup) {
++          continue;
++        } else if (line.rfind("Name=", 0) == 0) {
++          name = trim(line.substr(5));
++        } else if (line.rfind("Exec=", 0) == 0) {
++          exec = sanitizeDesktopExec(line.substr(5));
++        } else if (line.rfind("DesktopNames=", 0) == 0) {
++          desktopNames = trim(line.substr(13));
++        } else if (line.rfind("Hidden=", 0) == 0) {
++          hidden = parseDesktopBool(line.substr(7));
++        } else if (line.rfind("NoDisplay=", 0) == 0) {
++          noDisplay = parseDesktopBool(line.substr(10));
++        }
++      }
++
++      if (hidden || noDisplay || name.empty() || exec.empty()) {
++        continue;
++      }
++      if (!seenNames.insert(sessionNameKey(name)).second) {
++        continue;
++      }
++      sessions.push_back(
++          greeter::SessionOption{
++              .name = name,
++              .desktopId = entry.path().stem().string(),
++              .command = exec,
++              .desktopNames = desktopNames,
++              .sessionType = std::string(sessionType),
++          }
++      );
++    }
++  }
++
++} // namespace
++
++namespace greeter {
++
++  std::vector<SessionOption> discoverSessions() {
++    std::vector<SessionOption> sessions;
++    std::unordered_set<std::string> seenNames;
++
++    // Shared seenNames: a Name= collision between the two keeps the wayland-sessions
++    // entry, since it is scanned first.
++    for (const auto& dir : sessionSearchDirectories("wayland-sessions")) {
++      discoverSessionsInDirectory(dir, sessions, seenNames, "wayland");
++    }
++    for (const auto& dir : sessionSearchDirectories("xsessions")) {
++      discoverSessionsInDirectory(dir, sessions, seenNames, "x11");
++    }
++
++    if (sessions.empty()) {
++      sessions.push_back(
++          SessionOption{
++              .name = "Shell", .desktopId = {}, .command = "/bin/sh", .desktopNames = {}, .sessionType = "tty"
++          }
++      );
++    }
++
++    std::ranges::sort(sessions, [](const SessionOption& a, const SessionOption& b) {
++      return sessionNameKey(a.name) < sessionNameKey(b.name);
++    });
++
++    return sessions;
++  }
++
++  std::optional<std::size_t> findSessionIndex(const std::vector<SessionOption>& sessions, std::string_view name) {
++    if (name.empty()) {
++      return std::nullopt;
++    }
++    for (std::size_t i = 0; i < sessions.size(); ++i) {
++      if (equalsIgnoreCase(sessions[i].name, name)) {
++        return i;
++      }
++    }
++    for (std::size_t i = 0; i < sessions.size(); ++i) {
++      if (!sessions[i].desktopId.empty() && equalsIgnoreCase(sessions[i].desktopId, name)) {
++        return i;
++      }
++    }
++    return std::nullopt;
++  }
++
++  std::vector<GreetdEnvironmentEntry> sessionStartEnvironment(const SessionOption& session) {
++    std::vector<GreetdEnvironmentEntry> env;
++    if (!session.sessionType.empty()) {
++      env.push_back({"XDG_SESSION_TYPE", session.sessionType});
++    }
++
++    const std::string currentDesktop = desktopNamesToXdgCurrentDesktop(session.desktopNames);
++    if (!currentDesktop.empty()) {
++      env.push_back({"XDG_CURRENT_DESKTOP", currentDesktop});
++      const std::string sessionDesktop = firstDesktopName(session.desktopNames);
++      if (!sessionDesktop.empty()) {
++        env.push_back({"XDG_SESSION_DESKTOP", sessionDesktop});
++      }
++    }
++
++    return env;
++  }
++
++  std::vector<std::string> sessionArgv(const SessionOption& session) {
++    std::vector<std::string> tokens;
++    std::istringstream stream(session.command);
++    std::string token;
++    while (stream >> token) {
++      tokens.push_back(token);
++    }
++    if (tokens.empty()) {
++      return tokens;
++    }
++
++    if (session.sessionType == "x11") {
++      std::vector<std::string> wrapped;
++      wrapped.reserve(tokens.size() + 1);
++      wrapped.push_back("noctalia-greeter-xsession");
++      wrapped.insert(wrapped.end(), tokens.begin(), tokens.end());
++      return wrapped;
++    }
++
++    return tokens;
++  }
++
++} // namespace greeter
+diff --git a/src/login/greeter_sessions.h b/src/login/greeter_sessions.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..52673360751a92532e1f209767f78dad8fc4b5c8
+--- /dev/null
++++ b/src/login/greeter_sessions.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++#include "login/greetd_client.h"
++
++#include <cstddef>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace greeter {
++
++  struct SessionOption {
++    std::string name;
++    // .desktop filename without the extension. Empty for the synthetic Shell fallback.
++    std::string desktopId;
++    // Desktop Entry Exec= with field codes stripped (may contain multiple argv tokens).
++    std::string command;
++    // From DesktopNames= (desktop-entry ;-list). Empty when unset (synthetic Shell).
++    std::string desktopNames;
++    // "wayland" for wayland-sessions entries, "x11" for xsessions entries, "tty" for the
++    // synthetic Shell fallback.
++    std::string sessionType = "wayland";
++  };
++
++  [[nodiscard]] std::vector<SessionOption> discoverSessions();
++
++  // Match Wayland .desktop Name= first, then fall back to the .desktop filename stem
++  // (SessionOption::desktopId). Both comparisons are case-insensitive.
++  [[nodiscard]] std::optional<std::size_t>
++  findSessionIndex(const std::vector<SessionOption>& sessions, std::string_view name);
++
++  // Env for greetd start_session (must be set before PAM opens the session).
++  [[nodiscard]] std::vector<GreetdEnvironmentEntry> sessionStartEnvironment(const SessionOption& session);
++
++  // Full argv to execute for this session: the split Exec= tokens for wayland/tty
++  // sessions, or the same tokens wrapped in noctalia-greeter-xsession for x11 sessions
++  // (which need Xorg bootstrapped first). Empty when Exec= is empty or whitespace-only.
++  [[nodiscard]] std::vector<std::string> sessionArgv(const SessionOption& session);
++
++} // namespace greeter
+diff --git a/src/login/lock_app.cpp b/src/login/lock_app.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c354c65b127be84f1b442ca60986032f552f7dbd
+--- /dev/null
++++ b/src/login/lock_app.cpp
+@@ -0,0 +1,361 @@
++#include "login/lock_app.h"
++
++#include "auth/fingerprint_authenticator.h"
++#include "core/deferred_call.h"
++#include "core/log.h"
++#include "dbus/mpris/mpris_art.h"
++#include "dbus/mpris/mpris_service.h"
++#include "dbus/session_bus.h"
++#include "dbus/session_bus_poll_source.h"
++#include "dbus/system_bus.h"
++#include "dbus/system_bus_poll_source.h"
++#include "ext-session-lock-v1-client-protocol.h"
++#include "i18n/i18n.h"
++#include "login/login_users.h"
++#include "shell/wayland/shell_globals.h"
++#include "wayland/surface.h"
++
++#include <cstdio>
++#include <exception>
++#include <memory>
++#include <thread>
++#include <unistd.h>
++#include <utility>
++#include <wayland-client.h>
++#include <xkbcommon/xkbcommon-keysyms.h>
++
++namespace login {
++
++  namespace {
++
++    constexpr Logger kLog("lock");
++
++    class LockWindow final : public Surface {
++    public:
++      explicit LockWindow(WaylandConnection& connection) : Surface(connection) {}
++
++      ~LockWindow() override {
++        m_connection.unregisterSurface(m_surface);
++        if (m_role == nullptr) {
++          return;
++        }
++        // The compositor answers a new lock surface with a configure event at once. Without one, and
++        // with the output gone, it never made the object, and naming it would end the connection.
++        if (!m_configured && m_connection.findOutputByWl(m_output) == nullptr) {
++          wl_proxy_destroy(reinterpret_cast<wl_proxy*>(m_role));
++        } else {
++          ext_session_lock_surface_v1_destroy(m_role);
++        }
++      }
++
++      bool initialize() override { return false; }
++
++      bool initialize(ext_session_lock_v1* lock, wl_output* output) {
++        if (const auto* info = m_connection.findOutputByWl(output); info != nullptr) {
++          setConfiguredScaleNumerator(static_cast<std::uint32_t>(std::max(info->configuredScaleNumerator, 1)));
++          setBufferScale(info->scale);
++        }
++        if (!createWlSurface()) {
++          return false;
++        }
++        m_output = output;
++        m_connection.registerSurfaceOutput(m_surface, output);
++        m_role = ext_session_lock_v1_get_lock_surface(lock, m_surface, output);
++        if (m_role == nullptr) {
++          destroySurface();
++          return false;
++        }
++        static constexpr ext_session_lock_surface_v1_listener kListener{.configure = &LockWindow::handleConfigure};
++        ext_session_lock_surface_v1_add_listener(m_role, &kListener, this);
++        setHoldFirstFrameForPendingContent(false);
++        setRunning(true);
++        return true;
++      }
++
++    private:
++      static void handleConfigure(
++          void* data, ext_session_lock_surface_v1* role, std::uint32_t serial, std::uint32_t width, std::uint32_t height
++      ) {
++        auto* self = static_cast<LockWindow*>(data);
++        self->m_configured = true;
++        ext_session_lock_surface_v1_ack_configure(role, serial);
++        self->onConfigure(width, height);
++      }
++
++      wl_output* m_output = nullptr;
++      ext_session_lock_surface_v1* m_role = nullptr;
++      bool m_configured = false;
++    };
++
++  } // namespace
++
++  LockApp::LockApp(Config config) : App(std::move(config), Mode::Lock) {
++    m_model.users.push_back(currentUser(m_config.userIcons));
++    m_model.selectedUser = 0;
++    m_model.placeholder = i18n::tr("login.enter-password");
++  }
++
++  LockApp::~LockApp() = default;
++
++  bool LockApp::start() {
++    auto* manager = m_wayland.extension<ShellGlobals>().sessionLockManager();
++    if (manager == nullptr) {
++      kLog.error("the compositor has no ext-session-lock");
++      return false;
++    }
++    m_lock = ext_session_lock_manager_v1_lock(manager);
++    static constexpr ext_session_lock_v1_listener kListener{
++        .locked = &LockApp::handleLocked,
++        .finished = &LockApp::handleFinished,
++    };
++    ext_session_lock_v1_add_listener(m_lock, &kListener, this);
++    // The session is covered as soon as every output has its surface, so nothing else goes first.
++    syncWindows();
++    wl_display_flush(m_wayland.display());
++    DeferredCall::callLater([this] {
++      startMedia();
++      startFingerprint();
++    });
++    return true;
++  }
++
++  std::unique_ptr<Surface> LockApp::createSurface(Window& window) {
++    // Until the compositor has confirmed the lock, it waits for every output.
++    if (m_lock == nullptr || (m_unlocking && m_locked)) {
++      return nullptr;
++    }
++    auto surface = std::make_unique<LockWindow>(m_wayland);
++    connect(window, *surface);
++    if (!surface->initialize(m_lock, window.output)) {
++      return nullptr;
++    }
++    return surface;
++  }
++
++  std::vector<PollSource*> LockApp::sources() {
++    std::vector<PollSource*> result;
++    if (m_sessionBusSource != nullptr) {
++      result.push_back(m_sessionBusSource.get());
++    }
++    if (m_systemBusSource != nullptr) {
++      result.push_back(m_systemBusSource.get());
++    }
++    return result;
++  }
++
++  void LockApp::handleLocked(void* data, ext_session_lock_v1* /*lock*/) {
++    auto* self = static_cast<LockApp*>(data);
++    self->m_locked = true;
++    kLog.info("locked");
++    if (self->m_unlocking) {
++      self->open();
++    }
++  }
++
++  void LockApp::handleFinished(void* data, ext_session_lock_v1* /*lock*/) {
++    auto* self = static_cast<LockApp*>(data);
++    kLog.error("{}", self->m_locked ? "the compositor ended the lock" : "another locker holds the session");
++    self->quit(1);
++  }
++
++  void LockApp::finish() {
++    m_fingerprint.reset();
++    if (m_lock == nullptr) {
++      return;
++    }
++    if (m_unlocking && m_locked) {
++      ext_session_lock_v1_unlock_and_destroy(m_lock);
++      m_lock = nullptr;
++      // The compositor has to see the unlock before the connection goes, or it counts as a crash.
++      const bool unlocked = wl_display_roundtrip(m_wayland.display()) >= 0;
++      // The session is open. A graphics driver that fails while the windows close would look
++      // like a failed locker, and the session would lock again.
++      std::fflush(nullptr);
++      _exit(unlocked ? 0 : 1);
++    }
++  }
++
++  void LockApp::sourceFailed(PollSource* source) {
++    if (source == m_sessionBusSource.get()) {
++      stopMedia();
++    } else if (source == m_systemBusSource.get()) {
++      stopFingerprint();
++    }
++  }
++
++  void LockApp::submit() {
++    if (m_model.busy || m_unlocking || m_model.password.empty()) {
++      return;
++    }
++    m_wayland.stopKeyRepeat();
++    if (m_fingerprint != nullptr) {
++      m_fingerprint->stop();
++    }
++    // One copy, in one place that can be wiped.
++    const auto password = std::make_shared<std::string>(m_model.password);
++    clearSecret(m_model.password);
++    m_model.busy = true;
++    m_model.message.clear();
++    refresh();
++
++    PamAuthenticator::Messages messages{
++        .startFailed = i18n::tr("login.check-failed"),
++        .userUnavailable = i18n::tr("auth.pam.user-unavailable"),
++        .authenticationFailed = i18n::tr("login.wrong-password"),
++    };
++    // The check takes seconds when the password is wrong. The process ends without waiting for
++    // this thread, as nothing but a correct answer ends it.
++    try {
++      std::thread([this, password, messages] {
++        PamAuthenticator::Result result{.success = false, .message = messages.startFailed};
++        try {
++          result = PamAuthenticator{}.authenticateCurrentUser(*password, messages);
++        } catch (const std::exception& error) {
++          kLog.error("password check: {}", error.what());
++        }
++        clearSecret(*password);
++        DeferredCall::callLater([this, result] { answered(result); });
++      }).detach();
++    } catch (const std::exception& error) {
++      kLog.error("password check: {}", error.what());
++      clearSecret(*password);
++      answered({.success = false, .message = messages.startFailed});
++    }
++  }
++
++  void LockApp::answered(const PamAuthenticator::Result& result) {
++    if (result.success) {
++      unlock();
++      return;
++    }
++    refuse(result.message);
++    if (m_fingerprint != nullptr) {
++      m_fingerprint->start();
++    }
++  }
++
++  void LockApp::unlock() {
++    if (m_unlocking) {
++      return;
++    }
++    m_unlocking = true;
++    kLog.info("unlocked by the user");
++    // The compositor ignores an unlock before it has confirmed the lock.
++    if (m_locked) {
++      open();
++    }
++  }
++
++  void LockApp::open() {
++    leave([this] { quit(0); });
++  }
++
++  void LockApp::startMedia() {
++    try {
++      m_sessionBus = std::make_unique<SessionBus>();
++      m_media = std::make_unique<MprisService>(*m_sessionBus, MprisService::Role::Observer);
++      m_media->setChangeCallback([this] { syncMedia(); });
++      m_sessionBusSource = std::make_unique<SessionBusPollSource>(*m_sessionBus);
++      syncMedia();
++    } catch (const std::exception& error) {
++      kLog.warn("no media controls: {}", error.what());
++      stopMedia();
++    }
++  }
++
++  void LockApp::stopMedia() {
++    m_sessionBusSource.reset();
++    m_media.reset();
++    m_sessionBus.reset();
++    m_model.media.reset();
++    refresh();
++  }
++
++  void LockApp::startFingerprint() {
++    if (!m_config.fingerprint) {
++      return;
++    }
++    try {
++      m_systemBus = std::make_unique<SystemBus>();
++      m_systemBusSource = std::make_unique<SystemBusPollSource>(*m_systemBus);
++      m_fingerprint = std::make_unique<FingerprintAuthenticator>(*m_systemBus);
++      m_fingerprint->setAuthenticatedCallback([this] { unlock(); });
++      m_fingerprint->setStatusCallback([this](const std::string& message, bool /*isError*/) {
++        if (!m_model.busy) {
++          m_model.message = message;
++          refresh();
++        }
++      });
++      m_fingerprint->start();
++    } catch (const std::exception& error) {
++      kLog.warn("no fingerprint reader: {}", error.what());
++      stopFingerprint();
++    }
++  }
++
++  void LockApp::stopFingerprint() {
++    m_fingerprint.reset();
++    m_systemBusSource.reset();
++    m_systemBus.reset();
++  }
++
++  void LockApp::syncMedia() {
++    std::optional<Media> media;
++    if (const auto player = m_media->activePlayer();
++        player.has_value() && player->playbackStatus != "Stopped" && !player->title.empty()) {
++      media = Media{
++          .title = player->title,
++          .artist = joinedArtists(player->artists),
++          .artwork = mpris::cachedArtworkPath(player->artUrl),
++          .playing = player->playbackStatus == "Playing",
++          .canGoPrevious = player->canGoPrevious,
++          .canGoNext = player->canGoNext,
++      };
++    }
++    if (media != m_model.media) {
++      m_model.media = std::move(media);
++      refresh();
++    }
++  }
++
++  void LockApp::mediaPrevious() {
++    if (m_media != nullptr) {
++      (void)m_media->previousActive();
++    }
++  }
++
++  void LockApp::mediaPlayPause() {
++    if (m_media != nullptr) {
++      (void)m_media->playPauseActive();
++    }
++  }
++
++  void LockApp::mediaNext() {
++    if (m_media != nullptr) {
++      (void)m_media->nextActive();
++    }
++  }
++
++  bool LockApp::handleKey(const KeyboardEvent& event) {
++    if (m_fingerprint != nullptr && !event.repeat) {
++      m_fingerprint->retryOnActivity();
++    }
++    switch (event.sym) {
++    case XKB_KEY_XF86AudioPlay:
++    case XKB_KEY_XF86AudioPause:
++      mediaPlayPause();
++      break;
++    case XKB_KEY_XF86AudioNext:
++      mediaNext();
++      break;
++    case XKB_KEY_XF86AudioPrev:
++      mediaPrevious();
++      break;
++    default:
++      return m_unlocking;
++    }
++    m_wayland.stopKeyRepeat();
++    return true;
++  }
++
++} // namespace login
+diff --git a/src/login/lock_app.h b/src/login/lock_app.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bab4b3e8cc0d6f142110a3e74f8156e7f933cf56
+--- /dev/null
++++ b/src/login/lock_app.h
+@@ -0,0 +1,66 @@
++#pragma once
++
++#include "auth/pam_authenticator.h"
++#include "login/login_app.h"
++
++#include <memory>
++#include <string>
++#include <vector>
++
++class FingerprintAuthenticator;
++class MprisService;
++class SessionBus;
++class SessionBusPollSource;
++class SystemBus;
++class SystemBusPollSource;
++struct ext_session_lock_v1;
++
++namespace login {
++
++  // Locks the session through ext-session-lock and ends with status 0 once the user's password
++  // has opened it. Ending any other way leaves the session locked: the compositor keeps
++  // the screens covered until a new locker takes over, which it has to allow.
++  class LockApp final : public App {
++  public:
++    explicit LockApp(Config config);
++    ~LockApp() override;
++
++  protected:
++    bool start() override;
++    std::unique_ptr<Surface> createSurface(Window& window) override;
++    std::vector<PollSource*> sources() override;
++    void sourceFailed(PollSource* source) override;
++    void finish() override;
++
++    void submit() override;
++    void mediaPrevious() override;
++    void mediaPlayPause() override;
++    void mediaNext() override;
++    bool handleKey(const KeyboardEvent& event) override;
++
++  private:
++    static void handleLocked(void* data, ext_session_lock_v1* lock);
++    static void handleFinished(void* data, ext_session_lock_v1* lock);
++
++    void startMedia();
++    void startFingerprint();
++    void syncMedia();
++    void answered(const PamAuthenticator::Result& result);
++    void unlock();
++    void open();
++    void stopMedia();
++    void stopFingerprint();
++
++    ext_session_lock_v1* m_lock = nullptr;
++    bool m_locked = false;
++    bool m_unlocking = false;
++
++    std::unique_ptr<SessionBus> m_sessionBus;
++    std::unique_ptr<SessionBusPollSource> m_sessionBusSource;
++    std::unique_ptr<MprisService> m_media;
++    std::unique_ptr<SystemBus> m_systemBus;
++    std::unique_ptr<SystemBusPollSource> m_systemBusSource;
++    std::unique_ptr<FingerprintAuthenticator> m_fingerprint;
++  };
++
++} // namespace login
+diff --git a/src/login/login_app.cpp b/src/login/login_app.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..fd25184910d98fe97b73535178fed4fd788d4ca0
+--- /dev/null
++++ b/src/login/login_app.cpp
+@@ -0,0 +1,760 @@
++#include "login/login_app.h"
++
++#include "core/deferred_call.h"
++#include "core/input/key_modifiers.h"
++#include "core/input/keybind_matcher.h"
++#include "core/log.h"
++#include "core/ui_phase.h"
++#include "i18n/i18n.h"
++#include "render/backend/render_backend.h"
++#include "render/core/texture_manager.h"
++#include "system/process.h"
++#include "ui/controls/input.h"
++#include "ui/design.h"
++#include "ui/palette.h"
++#include "ui/style.h"
++#include "wayland/surface.h"
++
++#include <algorithm>
++#include <cerrno>
++#include <cmath>
++#include <ctime>
++#include <filesystem>
++#include <format>
++#include <fstream>
++#include <poll.h>
++#include <stdexcept>
++#include <string_view>
++#include <tuple>
++#include <utility>
++#include <wayland-client.h>
++#include <xkbcommon/xkbcommon-keysyms.h>
++
++namespace login {
++
++  namespace {
++
++    constexpr Logger kLog("login");
++
++    // Longest wait for the wallpaper before a window shows without it.
++    constexpr std::chrono::milliseconds kFirstFrameWait{1000};
++    constexpr std::chrono::seconds kClockCheck{10};
++    constexpr int kConfirmSeconds = 60;
++    // Width at which the wallpaper is blurred. The glass reads it with linear filtering.
++    constexpr int kBackdropWidth = 1024;
++
++    Palette screenPalette(const Config& config) {
++      using namespace design;
++      const Color ink = rgbHex(glass::ink);
++      const Color secondary = rgbHex(glass::inkSecondary);
++      const Color fill = rgbHex(glass::surfaceContainer);
++      Palette palette;
++      palette.primary = palette.primaryContainer = config.accent;
++      palette.onPrimary = palette.onPrimaryContainer = config.onAccent;
++      palette.secondary = palette.secondaryContainer = fill;
++      palette.tertiary = palette.tertiaryContainer = fill;
++      palette.onSecondary = palette.onSecondaryContainer = ink;
++      palette.onTertiary = palette.onTertiaryContainer = ink;
++      palette.error = palette.errorContainer = rgbHex(system::red);
++      palette.onError = palette.onErrorContainer = rgbHex(system::white);
++      palette.surface = rgbHex(glass::surface);
++      palette.onSurface = palette.onHover = ink;
++      palette.onSurfaceVariant = secondary;
++      palette.surfaceContainerLow = rgbHex(glass::surfaceLow);
++      palette.surfaceContainer = fill;
++      palette.surfaceContainerHigh = rgbHex(glass::surfaceHigh);
++      palette.surfaceContainerHighest = palette.hover = rgbHex(glass::surfaceHighest);
++      palette.outlineVariant = rgbHex(glass::outline);
++      palette.shadow = palette.scrim = rgbHex(0x000000);
++      return palette;
++    }
++
++    std::string formatTime(const std::string& format) {
++      const std::time_t now = std::time(nullptr);
++      std::tm local{};
++      localtime_r(&now, &local);
++      char text[128];
++      const std::size_t length = std::strftime(text, sizeof(text), format.c_str(), &local);
++      return {text, length};
++    }
++
++    std::string readLine(const std::filesystem::path& path) {
++      std::ifstream file(path);
++      std::string line;
++      std::getline(file, line);
++      return line;
++    }
++
++    Network currentNetwork() {
++      Network found = Network::None;
++      std::error_code error;
++      for (const auto& entry : std::filesystem::directory_iterator("/sys/class/net", error)) {
++        // Bridges, tunnels and the loopback have no device behind them.
++        if (!std::filesystem::exists(entry.path() / "device", error) || readLine(entry.path() / "operstate") != "up") {
++          continue;
++        }
++        if (!std::filesystem::exists(entry.path() / "wireless", error)) {
++          return Network::Wired;
++        }
++        found = Network::Wireless;
++      }
++      return found;
++    }
++
++    void readBattery(Model& model) {
++      model.batteryPercent.reset();
++      std::error_code error;
++      for (const auto& entry : std::filesystem::directory_iterator("/sys/class/power_supply", error)) {
++        // A mouse or a headset reports its battery with the scope "Device".
++        if (readLine(entry.path() / "type") != "Battery" || readLine(entry.path() / "scope") == "Device") {
++          continue;
++        }
++        const std::string capacity = readLine(entry.path() / "capacity");
++        if (capacity.empty() || capacity.find_first_not_of("0123456789") != std::string::npos) {
++          continue;
++        }
++        model.batteryPercent = std::clamp(std::atoi(capacity.c_str()), 0, 100);
++        const std::string status = readLine(entry.path() / "status");
++        model.batteryCharging = status == "Charging" || status == "Full";
++        return;
++      }
++    }
++
++  } // namespace
++
++  App::App(Config config, Mode mode) : m_config(std::move(config)) {
++    m_model.mode = mode;
++    for (const auto& [action, command] : m_config.commands) {
++      m_model.powerActions.push_back(action);
++    }
++    m_actions = {
++        .passwordChanged =
++            [this](const std::string& password) {
++              // What was submitted is what gets checked, whatever is typed until the field locks.
++              if (m_model.password != password && !m_model.busy) {
++                clearSecret(m_model.password);
++                m_model.password = password;
++                if (std::exchange(m_model.refused, false)) {
++                  m_model.message.clear();
++                }
++                refresh();
++              }
++            },
++        .submit = [this] { submit(); },
++        .selectUser = [this](std::size_t index) { selectUser(index); },
++        .showUsers = [this] { showUsers(); },
++        .selectSession = [this](std::size_t index) { selectSession(index); },
++        .requestPower = [this](PowerAction action) { requestPower(action); },
++        .answerPower = [this](bool confirmed) { answerPower(confirmed); },
++        .mediaPrevious = [this] { mediaPrevious(); },
++        .mediaPlayPause = [this] { mediaPlayPause(); },
++        .mediaNext = [this] { mediaNext(); },
++    };
++  }
++
++  App::~App() { clearSecret(m_model.password); }
++
++  int App::run() {
++    setPalette(screenPalette(m_config));
++    focusRingOpacity = 1.0F;
++    Style::setRtl(i18n::Service::instance().rtl());
++    const auto isEnter = [](std::uint32_t sym, std::uint32_t /*modifiers*/) {
++      return sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter;
++    };
++    Input::setValidateKeyMatcher(isEnter);
++    KeybindMatcher::setMatcher(KeybindAction::Validate, [isEnter](std::uint32_t sym, std::uint32_t modifiers) {
++      return isEnter(sym, modifiers) || sym == XKB_KEY_space;
++    });
++    const auto bind = [](KeybindAction action, std::uint32_t key) {
++      KeybindMatcher::setMatcher(action, [key](std::uint32_t sym, std::uint32_t modifiers) {
++        return sym == key && (modifiers & (KeyMod::Ctrl | KeyMod::Alt | KeyMod::Super)) == 0;
++      });
++    };
++    bind(KeybindAction::Cancel, XKB_KEY_Escape);
++    bind(KeybindAction::Up, XKB_KEY_Up);
++    bind(KeybindAction::Down, XKB_KEY_Down);
++    bind(KeybindAction::Left, XKB_KEY_Left);
++    bind(KeybindAction::Right, XKB_KEY_Right);
++
++    m_wayland.setKeyboardEventCallback([this](const KeyboardEvent& event) { onKeyboard(event); });
++    m_wayland.setPointerEventCallback([this](const PointerEvent& event) { onPointer(event); });
++    m_wayland.setLockKeysChangeCallback([this] { syncKeyboard(); });
++    m_wayland.setKeyboardLayoutChangeCallback([this] { syncKeyboard(); });
++    if (!m_wayland.connect()) {
++      kLog.error("no connection to a Wayland compositor");
++      return 1;
++    }
++
++    m_gl.initialize(m_wayland.display());
++    m_textures.initialize(m_gl.hasSharedContext() ? &m_gl : nullptr);
++    m_render.initialize(m_gl);
++    m_render.setAsyncTextureCache(&m_textures);
++    m_render.setTextFontFamily(m_config.look.font);
++    m_render.setTextBaseDirection(i18n::Service::instance().rtl());
++    if (!m_gl.hasSharedContext()) {
++      m_textures.setMakeCurrentCallback([this] { m_render.backend().makeCurrentNoSurface(); });
++    }
++    m_gl.setGraphicsResetCallback([this](RenderGraphicsResetStatus /*status*/) {
++      if (!m_recovering) {
++        m_recovering = true;
++        DeferredCall::callLater([this] { recoverGraphics(); });
++      }
++    });
++
++    m_firstFrameDeadline = std::chrono::steady_clock::now() + kFirstFrameWait;
++    m_firstFrameTimer.start(kFirstFrameWait, [this] {
++      for (const auto& window : m_windows) {
++        window->surface->requestRedraw();
++      }
++    });
++    tick();
++    syncKeyboard();
++
++    int status = 1;
++    if (start()) {
++      // After the lock was asked for: a file system that does not answer must not hold that up.
++      m_wallpaper = currentWallpaper(m_config);
++      loadBackdrop();
++      m_wayland.setOutputLifecycleCallbacks({}, [this](wl_output* output) {
++        std::erase_if(m_windows, [output](const auto& window) { return window->output == output; });
++      });
++      m_wayland.setOutputChangeCallback([this] { syncWindows(); });
++      loop();
++      status = m_status.value_or(1);
++      finish();
++    }
++    closeWindows();
++    m_wayland.setOutputLifecycleCallbacks({}, {});
++    m_wayland.setOutputChangeCallback({});
++    m_near = {};
++    m_far = {};
++    return status;
++  }
++
++  void App::runDeferred() {
++    DeferredCall::drainWakeFd();
++    for (auto& call : DeferredCall::takePending()) {
++      if (call) {
++        guarded("deferred call", call);
++      }
++    }
++  }
++
++  // An error in one part must not end the program, which would leave a locked session without
++  // its locker, nor cross libwayland's C frames.
++  bool App::guarded(std::string_view part, const std::function<void()>& run) {
++    try {
++      run();
++      return true;
++    } catch (const std::exception& error) {
++      kLog.error("{}: {}", part, error.what());
++      return false;
++    }
++  }
++
++  // The shell's main loop without its profiling.
++  void App::loop() {
++    wl_display* display = m_wayland.display();
++    const auto dispatch = [&] {
++      bool open = true;
++      guarded("event handler", [&] { open = wl_display_dispatch_pending(display) >= 0; });
++      return open;
++    };
++    const auto disconnected = [&] {
++      kLog.error("the compositor closed the connection: {}", m_wayland.describeDisplayError(errno));
++      m_status = m_status.value_or(1);
++    };
++
++    std::vector<pollfd> fds;
++    std::vector<std::pair<PollSource*, std::size_t>> starts;
++    while (!m_status.has_value()) {
++      runDeferred();
++      // Both queues and the timers lose what follows a failure, and with it a display or the
++      // clock. The host has another program for that.
++      if (!guarded("frame", [] {
++            Surface::drainPendingFrameWork();
++            Surface::drainPendingRenders();
++          })) {
++        m_status = m_status.value_or(1);
++      }
++      if (m_status.has_value()) {
++        break;
++      }
++
++      while (wl_display_prepare_read(display) != 0) {
++        if (!dispatch()) {
++          disconnected();
++          return;
++        }
++      }
++      short events = POLLIN;
++      if (wl_display_flush(display) < 0) {
++        if (errno != EAGAIN) {
++          wl_display_cancel_read(display);
++          disconnected();
++          return;
++        }
++        events |= POLLOUT;
++      }
++
++      fds.assign({
++          {.fd = wl_display_get_fd(display), .events = events, .revents = 0},
++          {.fd = DeferredCall::wakeFd(), .events = POLLIN, .revents = 0},
++      });
++      starts.clear();
++      std::vector<PollSource*> polled = sources();
++      polled.push_back(&m_textures);
++      polled.push_back(&m_keyRepeat);
++
++      int timeout = TimerManager::instance().pollTimeoutMs();
++      const auto now = std::chrono::steady_clock::now();
++      std::erase_if(m_deadlines, [&](const auto& entry) { return !std::ranges::contains(polled, entry.first); });
++      for (PollSource* source : polled) {
++        const std::size_t begin = fds.size();
++        int wanted = -1;
++        if (!guarded("event source", [&] {
++              starts.emplace_back(source, source->addPollFds(fds));
++              wanted = source->pollTimeoutMs();
++            })) {
++          fds.resize(begin);
++          std::erase_if(starts, [source](const auto& entry) { return entry.first == source; });
++          m_deadlines.erase(source);
++          DeferredCall::callLater([this, source] { sourceFailed(source); });
++          continue;
++        }
++        if (wanted < 0) {
++          m_deadlines.erase(source);
++          continue;
++        }
++        const auto deadline = now + std::chrono::milliseconds(wanted);
++        const auto [it, added] = m_deadlines.try_emplace(source, deadline);
++        it->second = std::min(it->second, deadline);
++        const auto left = std::chrono::ceil<std::chrono::milliseconds>(it->second - now).count();
++        const int leftMs = static_cast<int>(std::max<std::int64_t>(left, 0));
++        timeout = timeout < 0 ? leftMs : std::min(timeout, leftMs);
++      }
++      if (Surface::hasPendingFrameWork() || Surface::hasPendingRenders()) {
++        timeout = 0;
++      }
++
++      if (::poll(fds.data(), fds.size(), timeout) < 0) {
++        const int failure = errno;
++        wl_display_cancel_read(display);
++        if (failure == EINTR) {
++          continue;
++        }
++        kLog.error("poll failed");
++        m_status = 1;
++        return;
++      }
++
++      if ((fds[0].revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
++        if (wl_display_read_events(display) < 0) {
++          disconnected();
++          return;
++        }
++      } else {
++        wl_display_cancel_read(display);
++      }
++      if (!dispatch() || (fds[0].revents & (POLLERR | POLLHUP)) != 0) {
++        disconnected();
++        return;
++      }
++
++      if (!guarded("timer", [] { TimerManager::instance().tick(); })) {
++        m_status = m_status.value_or(1);
++      }
++      const auto after = std::chrono::steady_clock::now();
++      const auto live = sources();
++      for (std::size_t i = 0; i < starts.size(); ++i) {
++        const auto [source, begin] = starts[i];
++        const std::size_t end = i + 1 < starts.size() ? starts[i + 1].second : fds.size();
++        const bool ready = std::any_of(
++            fds.begin() + static_cast<std::ptrdiff_t>(begin), fds.begin() + static_cast<std::ptrdiff_t>(end),
++            [](const pollfd& fd) { return fd.revents != 0; }
++        );
++        const auto deadline = m_deadlines.find(source);
++        const bool due = deadline != m_deadlines.end() && after >= deadline->second;
++        const bool own = source == &m_textures || source == &m_keyRepeat;
++        // An earlier source may have ended this one.
++        if ((!ready && !due) || (!own && !std::ranges::contains(live, source))) {
++          continue;
++        }
++        m_deadlines.erase(source);
++        if (!guarded("event source", [&] { source->dispatch(fds, begin); })) {
++          sourceFailed(source);
++          break;
++        }
++      }
++    }
++  }
++
++  void App::syncWindows() {
++    const auto& outputs = m_wayland.outputs();
++    std::erase_if(m_windows, [&](const auto& window) {
++      return !std::ranges::any_of(outputs, [&](const WaylandOutput& output) {
++        return output.output == window->output;
++      });
++    });
++    for (const WaylandOutput& output : outputs) {
++      if (output.output == nullptr || !output.done || std::ranges::any_of(m_windows, [&](const auto& window) {
++            return window->output == output.output;
++          })) {
++        continue;
++      }
++      auto window = std::make_unique<Window>();
++      Window* raw = window.get();
++      window->output = output.output;
++      window->view = std::make_unique<LoginView>(m_model, m_config.look, m_actions);
++      window->input.setCursorShapeCallback([this](std::uint32_t serial, std::uint32_t shape) {
++        m_wayland.setCursorShape(serial, shape);
++      });
++      window->view->attach(window->animations, window->input);
++      window->surface = createSurface(*window);
++      if (window->surface == nullptr) {
++        kLog.error("no window on {}", output.connectorName);
++        continue;
++      }
++      kLog.info("window on {}", output.connectorName);
++      window->surface->setDebugName("login-" + output.connectorName);
++      m_windows.push_back(std::move(window));
++      repaint(*raw);
++    }
++    applyBackdrop();
++  }
++
++  void App::closeWindows() {
++    for (const auto& window : m_windows) {
++      if (window->clock.valid()) {
++        m_render.backend().textureManager().unload(window->clock);
++      }
++    }
++    m_windows.clear();
++  }
++
++  void App::prepare(Window& window, bool needsUpdate) {
++    Surface& surface = *window.surface;
++    if (surface.width() == 0 || surface.height() == 0 || !m_render.makeCurrent(surface.renderTarget())) {
++      return;
++    }
++    Renderer& renderer = surface.renderTarget().renderer();
++    {
++      UiPhaseScope phase(UiPhase::Update);
++      if (!window.dressed) {
++        window.dressed = true;
++        window.view->setWallpaper(renderer, m_wallpaper, [this, &window] {
++          if (std::chrono::steady_clock::now() >= m_firstFrameDeadline) {
++            window.view->fadeInWallpaper();
++          }
++          window.surface->requestRedraw();
++        });
++      }
++      if (needsUpdate) {
++        prepareClock(window);
++      }
++    }
++    UiPhaseScope phase(UiPhase::Layout);
++    window.view->update(renderer, static_cast<float>(surface.width()), static_cast<float>(surface.height()));
++  }
++
++  void App::prepareClock(Window& window) {
++    const float scale = window.surface->renderTarget().renderer().renderScale();
++    const ClockFaceText text{.date = m_model.date, .time = m_model.time, .family = m_config.look.font};
++    const float unit = LoginView::clockUnit(static_cast<float>(window.surface->height())) * scale;
++    if (window.clock.valid() && window.clockText == text && window.clockUnit == unit) {
++      return;
++    }
++    window.clockText = text;
++    window.clockUnit = unit;
++    const GlyphMask mask = renderClockFace(text, unit);
++    TextureManager& textures = m_render.backend().textureManager();
++    if (window.clock.valid()) {
++      textures.unload(window.clock);
++    }
++    if (mask.width == 0 || mask.height == 0) {
++      return;
++    }
++    window.clock = textures.loadFromPixels(mask.rgba.data(), mask.width, mask.height, TextureDataFormat::Rgba);
++    window.view->setClock(
++        window.clock.id, static_cast<float>(mask.width) / scale, static_cast<float>(mask.height) / scale
++    );
++  }
++
++  void App::repaint(Window& window) {
++    const Node& root = window.view->root();
++    if (root.layoutDirty()) {
++      window.surface->requestLayout();
++    } else if (root.paintDirty()) {
++      window.surface->requestRedraw();
++    }
++  }
++
++  void App::refresh() {
++    for (const auto& window : m_windows) {
++      // No frame comes on an output that is off, and the field would keep what it held.
++      window->view->showPassword();
++      window->surface->requestUpdate();
++    }
++  }
++
++  void App::refuse(std::string message) {
++    clearSecret(m_model.password);
++    m_model.message = std::move(message);
++    m_model.busy = false;
++    m_model.refused = true;
++    ++m_model.refusals;
++    refresh();
++  }
++
++  void App::leave(std::function<void()> done) {
++    m_wayland.stopKeyRepeat();
++    // Frames stop on an output that is off, and with them the fade.
++    m_leaveTimer.start(std::chrono::seconds(1), done);
++    for (const auto& window : m_windows) {
++      window->view->leave([this, done] {
++        if (m_leaveTimer.active()) {
++          m_leaveTimer.stop();
++          DeferredCall::callLater(done);
++        }
++      });
++      window->surface->requestRedraw();
++    }
++  }
++
++  void App::loadBackdrop() {
++    if (m_wallpaper.empty()) {
++      applyBackdrop();
++      return;
++    }
++    float width = 0.0F;
++    for (const WaylandOutput& output : m_wayland.outputs()) {
++      width = std::max(width, static_cast<float>(output.effectiveLogicalWidth()));
++    }
++    const float shrink = kBackdropWidth / std::max(width, 1.0F);
++    const auto load = [&](Blurred& blurred, float px) {
++      blurred.request = {
++          .path = m_wallpaper,
++          .targetSize = kBackdropWidth,
++          .blurRadius = std::max(1, static_cast<int>(std::lround(px * shrink))),
++      };
++      blurred.ready = m_textures.subscribeReady(blurred.request, [this, &blurred](TextureHandle texture) {
++        blurred.texture = texture;
++        if (m_near.texture.valid() && m_far.texture.valid()) {
++          kLog.info("wallpaper ready");
++        }
++        applyBackdrop();
++      });
++      blurred.texture = m_textures.acquire(blurred.request);
++    };
++    load(m_near, m_config.look.panel.nearPx);
++    load(m_far, m_config.look.panel.farPx);
++    applyBackdrop();
++  }
++
++  void App::applyBackdrop() {
++    Backdrop backdrop;
++    if (Color color; tryParseHexColor(m_config.wallpaper, color)) {
++      backdrop.solid = color;
++    }
++    if (m_near.texture.valid() && m_far.texture.valid()) {
++      backdrop.near = m_near.texture.id;
++      backdrop.far = m_far.texture.id;
++      backdrop.imageWidth = static_cast<float>(m_near.texture.width);
++      backdrop.imageHeight = static_cast<float>(m_near.texture.height);
++    }
++    for (const auto& window : m_windows) {
++      window->view->setBackdrop(backdrop);
++      window->surface->requestRedraw();
++    }
++  }
++
++  bool App::firstFrameReady(const Window& window) const {
++    if (std::chrono::steady_clock::now() >= m_firstFrameDeadline) {
++      return true;
++    }
++    // A new window can have another output's size until the compositor has made it fill its own.
++    const WaylandOutput* output = m_wayland.findOutputByWl(window.output);
++    if (output != nullptr
++        && (std::abs(static_cast<int>(window.surface->width()) - output->effectiveLogicalWidth()) > 1
++            || std::abs(static_cast<int>(window.surface->height()) - output->effectiveLogicalHeight()) > 1)) {
++      return false;
++    }
++    return m_wallpaper.empty() || (m_near.texture.valid() && m_far.texture.valid() && window.view->wallpaperReady());
++  }
++
++  void App::connect(Window& window, Surface& surface) {
++    surface.setRenderContext(&m_render);
++    surface.setSceneRoot(&window.view->root());
++    surface.setAnimationManager(&window.animations);
++    surface.setOpaque(true);
++    surface.setConfigureCallback([&surface](std::uint32_t /*width*/, std::uint32_t /*height*/) {
++      surface.requestUpdate();
++    });
++    surface.setScaleChangedCallback([&surface](float /*scale*/) { surface.requestUpdate(); });
++    surface.setPrepareFrameCallback([this, &window](bool needsUpdate, bool /*needsLayout*/) {
++      prepare(window, needsUpdate);
++    });
++    surface.holdFirstFrameUntil([this, &window] { return firstFrameReady(window); });
++    surface.requestUpdate();
++  }
++
++  App::Window* App::windowFor(const wl_surface* surface) {
++    const auto found = std::ranges::find_if(m_windows, [surface](const auto& window) {
++      return surface != nullptr && window->surface->wlSurface() == surface;
++    });
++    return found == m_windows.end() ? nullptr : found->get();
++  }
++
++  void App::onPointer(const PointerEvent& event) {
++    if (event.type == PointerEvent::Type::Leave) {
++      m_pointerSurface = nullptr;
++    } else if (event.surface != nullptr) {
++      m_pointerSurface = event.surface;
++    }
++    Window* window = windowFor(event.surface != nullptr ? event.surface : m_pointerSurface);
++    if (window == nullptr) {
++      return;
++    }
++    const auto x = static_cast<float>(event.sx);
++    const auto y = static_cast<float>(event.sy);
++    switch (event.type) {
++    case PointerEvent::Type::Enter:
++      window->input.pointerEnter(x, y, event.serial);
++      break;
++    case PointerEvent::Type::Leave:
++      window->input.pointerLeave();
++      break;
++    case PointerEvent::Type::Motion:
++      window->input.pointerMotion(x, y, event.serial);
++      break;
++    case PointerEvent::Type::Button:
++      window->input.pointerButton(x, y, event.button, event.pressed, event.serial, event.time, event.touch);
++      break;
++    case PointerEvent::Type::Axis:
++      window->input.pointerAxis(
++          x, y, event.axis, event.axisSource, event.axisValue, event.axisDiscrete, event.axisValue120, event.axisLines
++      );
++      break;
++    }
++    repaint(*window);
++  }
++
++  void App::onKeyboard(const KeyboardEvent& event) {
++    // The keyboard follows the pointer, so that what is typed shows where the user looks.
++    Window* window = windowFor(m_pointerSurface);
++    if (window == nullptr) {
++      window = windowFor(m_wayland.lastKeyboardSurface());
++    }
++    if (window == nullptr && !m_windows.empty()) {
++      window = m_windows.front().get();
++    }
++    if (window == nullptr || (event.pressed && handleKey(event))) {
++      return;
++    }
++    if (!event.pressed || !window->view->handleKey(event.sym, event.utf32, event.modifiers)) {
++      window->input.keyEvent(event.sym, event.utf32, event.modifiers, event.pressed, event.preedit);
++    }
++    repaint(*window);
++  }
++
++  void App::syncKeyboard() {
++    m_model.capsLock = m_wayland.keyboardLockKeysState().capsLock;
++    m_model.keyboardLayout =
++        m_wayland.keyboardLayoutNames().size() > 1 ? m_wayland.currentKeyboardLayoutName() : std::string{};
++    refresh();
++  }
++
++  void App::tick() {
++    std::string date = formatTime(m_config.look.dateFormat);
++    std::string time = formatTime(m_config.look.timeFormat);
++    const auto previous = std::tuple{m_model.network, m_model.batteryPercent, m_model.batteryCharging};
++    m_model.network = currentNetwork();
++    readBattery(m_model);
++    if (date != m_model.date
++        || time != m_model.time
++        || previous != std::tuple{m_model.network, m_model.batteryPercent, m_model.batteryCharging}) {
++      m_model.date = std::move(date);
++      m_model.time = std::move(time);
++      refresh();
++    }
++    // On the minute, but never far from now: the clock can be set, and the computer can sleep.
++    const auto now = std::chrono::system_clock::now();
++    const auto minute = std::chrono::ceil<std::chrono::minutes>(now) - now;
++    const auto wait = std::chrono::ceil<std::chrono::milliseconds>(minute) + std::chrono::milliseconds(5);
++    m_clockTimer.start(std::min<std::chrono::milliseconds>(wait, kClockCheck), [this] { tick(); });
++  }
++
++  void App::requestPower(PowerAction action) {
++    if (!needsConfirmation(action)) {
++      runPower(action);
++      return;
++    }
++    m_model.confirming = action;
++    m_model.confirmSecondsLeft = kConfirmSeconds;
++    m_confirmTimer.startRepeating(std::chrono::seconds(1), [this] {
++      if (--m_model.confirmSecondsLeft <= 0) {
++        answerPower(true);
++      } else {
++        refresh();
++      }
++    });
++    refresh();
++  }
++
++  void App::answerPower(bool confirmed) {
++    m_confirmTimer.stop();
++    const auto action = std::exchange(m_model.confirming, std::nullopt);
++    refresh();
++    if (confirmed && action.has_value()) {
++      runPower(*action);
++    }
++  }
++
++  void App::runPower(PowerAction action) {
++    const auto command = m_config.commands.find(action);
++    if (command == m_config.commands.end()) {
++      return;
++    }
++    const bool started =
++        process::runAsync(command->second, process::RunCallbacks{.onExit = [this](const process::RunResult& result) {
++                            if (result.exitCode != 0) {
++                              const std::string output = result.err;
++                              DeferredCall::callLater([this, output] {
++                                kLog.error("power command failed: {}", output);
++                                m_model.message = i18n::tr("login.power-failed");
++                                refresh();
++                              });
++                            }
++                          }});
++    if (!started) {
++      m_model.message = i18n::tr("login.power-failed");
++      refresh();
++    }
++  }
++
++  // The order the shell uses: everything on the lost context goes before it is made anew.
++  void App::recoverGraphics() {
++    m_recovering = false;
++    try {
++      for (const auto& window : m_windows) {
++        window->clock = {};
++      }
++      m_textures.abandonGpuResources();
++      m_render.prepareForGraphicsReset();
++      m_gl.recreateRootContext();
++      m_render.restoreAfterGraphicsReset(m_gl);
++      m_textures.reloadResidentTextures();
++      m_near.texture = m_textures.peek(m_near.request);
++      m_far.texture = m_textures.peek(m_far.request);
++      applyBackdrop();
++      m_render.finishGraphicsResetRecovery();
++      refresh();
++      kLog.info("graphics context recovered");
++    } catch (const std::exception& error) {
++      // The host starts the program again, which is the other way back.
++      kLog.error("graphics context recovery failed: {}", error.what());
++      m_status = 1;
++    }
++  }
++
++} // namespace login
+diff --git a/src/login/login_app.h b/src/login/login_app.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..56863566c11f7aece7c0392f824dc75b92d5ab35
+--- /dev/null
++++ b/src/login/login_app.h
+@@ -0,0 +1,146 @@
++#pragma once
++
++#include "core/poll_source.h"
++#include "core/timer_manager.h"
++#include "login/clock_face.h"
++#include "login/login_config.h"
++#include "login/login_model.h"
++#include "login/login_view.h"
++#include "render/animation/animation_manager.h"
++#include "render/core/async_texture_cache.h"
++#include "render/gl_shared_context.h"
++#include "render/render_context.h"
++#include "render/scene/input_dispatcher.h"
++#include "wayland/key_repeat_poll_source.h"
++#include "wayland/wayland_connection.h"
++
++#include <chrono>
++#include <functional>
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <unordered_map>
++#include <vector>
++
++class Surface;
++struct KeyboardEvent;
++struct PointerEvent;
++struct wl_output;
++
++namespace login {
++
++  // What the lock and the login screen have in common: one window on every output, the shared
++  // model behind them, and the loop. The two hosts add how a window is made and who checks
++  // the password.
++  class App {
++  public:
++    App(Config config, Mode mode);
++    virtual ~App();
++
++    App(const App&) = delete;
++    App& operator=(const App&) = delete;
++
++    // The exit status of the program.
++    int run();
++
++  protected:
++    // Members are released from the last to the first: the surface before the scene it draws.
++    struct Window {
++      wl_output* output = nullptr;
++      AnimationManager animations;
++      InputDispatcher input;
++      std::unique_ptr<LoginView> view;
++      bool dressed = false; // the view has its wallpaper
++      ClockFaceText clockText;
++      float clockUnit = 0.0F;
++      TextureHandle clock;
++      std::unique_ptr<Surface> surface;
++    };
++
++    // Connected and ready to draw. False ends the program with a failure.
++    virtual bool start() = 0;
++    virtual std::unique_ptr<Surface> createSurface(Window& window) = 0;
++    virtual std::vector<PollSource*> sources() { return {}; }
++    // A source that threw. It is asked again unless sources() leaves it out from now on.
++    virtual void sourceFailed(PollSource* /*source*/) {}
++    // After the loop, with the connection still open.
++    virtual void finish() {}
++
++    virtual void submit() = 0;
++    virtual void selectUser(std::size_t /*index*/) {}
++    virtual void showUsers() {}
++    virtual void selectSession(std::size_t /*index*/) {}
++    virtual void mediaPrevious() {}
++    virtual void mediaPlayPause() {}
++    virtual void mediaNext() {}
++
++    // Media and other keys the host uses itself.
++    virtual bool handleKey(const KeyboardEvent& /*event*/) { return false; }
++
++    // For createSurface(), before the surface has its role.
++    void connect(Window& window, Surface& surface);
++    // One window for each output that is there now.
++    void syncWindows();
++    void closeWindows();
++    void refresh();
++    // A wrong answer: says so, shakes the field and empties it.
++    void refuse(std::string message);
++    // Fades the controls, then runs `done`, also when no window can draw.
++    void leave(std::function<void()> done);
++    void quit(int status) { m_status = status; }
++
++    const Config m_config;
++    Model m_model;
++    WaylandConnection m_wayland;
++
++  private:
++    // What was given to the graphics driver, by request, while an image is shown.
++    struct Blurred {
++      ImageDecodeRequest request;
++      TextureHandle texture;
++      AsyncTextureCache::ReadySubscription ready;
++    };
++
++    void loop();
++    void runDeferred();
++    static bool guarded(std::string_view part, const std::function<void()>& run);
++    void onKeyboard(const KeyboardEvent& event);
++    void onPointer(const PointerEvent& event);
++    void repaint(Window& window);
++    void prepare(Window& window, bool needsUpdate);
++    void prepareClock(Window& window);
++    bool firstFrameReady(const Window& window) const;
++    Window* windowFor(const wl_surface* surface);
++    void loadBackdrop();
++    void applyBackdrop();
++    void tick();
++    void syncKeyboard();
++    void requestPower(PowerAction action);
++    void answerPower(bool confirmed);
++    void runPower(PowerAction action);
++    void recoverGraphics();
++
++    ViewActions m_actions;
++    std::optional<int> m_status;
++
++    GlSharedContext m_gl;
++    RenderContext m_render;
++    AsyncTextureCache m_textures;
++    KeyRepeatPollSource m_keyRepeat{m_wayland};
++    std::string m_wallpaper;
++    Blurred m_near;
++    Blurred m_far;
++    std::chrono::steady_clock::time_point m_firstFrameDeadline;
++    std::vector<std::unique_ptr<Window>> m_windows;
++    wl_surface* m_pointerSurface = nullptr;
++    std::unordered_map<PollSource*, std::chrono::steady_clock::time_point> m_deadlines;
++    bool m_recovering = false;
++
++    Timer m_firstFrameTimer;
++    Timer m_clockTimer;
++    Timer m_confirmTimer;
++    Timer m_leaveTimer;
++  };
++
++} // namespace login
+diff --git a/src/login/login_config.cpp b/src/login/login_config.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..26681bbf54351529dafd03dbe96f762101db3e49
+--- /dev/null
++++ b/src/login/login_config.cpp
+@@ -0,0 +1,166 @@
++#include "login/login_config.h"
++
++#include "core/log.h"
++
++#include <array>
++#include <cstdint>
++#include <filesystem>
++#include <fstream>
++#include <nlohmann/json.hpp>
++#include <string_view>
++#include <utility>
++
++using json = nlohmann::json;
++
++namespace login {
++
++  namespace {
++
++    constexpr Logger kLog("login");
++
++    // Every reader leaves the default in place when the key is absent or of another type.
++    void read(const json& object, const char* key, std::string& out) {
++      if (const auto it = object.find(key); it != object.end() && it->is_string()) {
++        out = it->get<std::string>();
++      }
++    }
++
++    void read(const json& object, const char* key, bool& out) {
++      if (const auto it = object.find(key); it != object.end() && it->is_boolean()) {
++        out = it->get<bool>();
++      }
++    }
++
++    void read(const json& object, const char* key, float& out) {
++      if (const auto it = object.find(key); it != object.end() && it->is_number()) {
++        out = it->get<float>();
++      }
++    }
++
++    void read(const json& object, const char* key, Color& out) {
++      std::string text;
++      read(object, key, text);
++      if (Color color; tryParseHexColor(text, color)) {
++        out = color;
++      }
++    }
++
++    // The keys are those of the compositor's material table, see liquid-glass.nix.
++    void read(const json& object, const char* key, GlassMaterial& out) {
++      const auto it = object.find(key);
++      if (it == object.end() || !it->is_object()) {
++        return;
++      }
++      static constexpr std::array kFields{
++          std::pair{"slope", &GlassMaterial::slope},
++          std::pair{"lift", &GlassMaterial::lift},
++          std::pair{"knee", &GlassMaterial::knee},
++          std::pair{"ceiling", &GlassMaterial::ceiling},
++          std::pair{"saturation", &GlassMaterial::saturation},
++          std::pair{"near_px", &GlassMaterial::nearPx},
++          std::pair{"far_px", &GlassMaterial::farPx},
++          std::pair{"far_mix", &GlassMaterial::farMix},
++          std::pair{"lens_band_px", &GlassMaterial::lensBandPx},
++          std::pair{"lens_shift_px", &GlassMaterial::lensShiftPx},
++          std::pair{"rim_px", &GlassMaterial::rimPx},
++          std::pair{"rim_inner", &GlassMaterial::rimInner},
++          std::pair{"rim_top", &GlassMaterial::rimTop},
++          std::pair{"rim_bottom", &GlassMaterial::rimBottom},
++          std::pair{"rim_side", &GlassMaterial::rimSide},
++          std::pair{"glow", &GlassMaterial::glow},
++          std::pair{"glow_px", &GlassMaterial::glowPx},
++          std::pair{"outline_px", &GlassMaterial::outlinePx},
++          std::pair{"outline_ends", &GlassMaterial::outlineEnds},
++          std::pair{"outline_sides", &GlassMaterial::outlineSides},
++          std::pair{"shadow_y_px", &GlassMaterial::shadowYPx},
++          std::pair{"shadow_blur_px", &GlassMaterial::shadowBlurPx},
++          std::pair{"shadow_alpha", &GlassMaterial::shadowAlpha},
++      };
++      for (const auto& [name, member] : kFields) {
++        read(*it, name, out.*member);
++      }
++    }
++
++    constexpr std::array kActionKeys{
++        std::pair{"sleep", PowerAction::Sleep},       std::pair{"displays_off", PowerAction::DisplaysOff},
++        std::pair{"restart", PowerAction::Restart},   std::pair{"restart_to_firmware", PowerAction::RestartToFirmware},
++        std::pair{"shutdown", PowerAction::ShutDown},
++    };
++
++  } // namespace
++
++  Config loadConfig(const std::string& path) {
++    Config config;
++    if (path.empty()) {
++      return config;
++    }
++    std::ifstream file(path);
++    const json data = json::parse(file, nullptr, false);
++    if (!data.is_object()) {
++      kLog.error("{} is missing or not a JSON object, using the defaults", path);
++      return config;
++    }
++
++    read(data, "font", config.look.font);
++    read(data, "date_format", config.look.dateFormat);
++    read(data, "time_format", config.look.timeFormat);
++    read(data, "wallpaper", config.wallpaper);
++    read(data, "wallpaper_file", config.wallpaperFile);
++    read(data, "accent", config.accent);
++    read(data, "on_accent", config.onAccent);
++    read(data, "default_user", config.defaultUser);
++    read(data, "default_session", config.defaultSession);
++    read(data, "state_file", config.stateFile);
++    read(data, "fingerprint", config.fingerprint);
++    if (const auto it = data.find("request_timeout"); it != data.end() && it->is_number_unsigned()) {
++      config.requestTimeout = std::chrono::seconds(it->get<std::uint32_t>());
++    }
++    if (const auto it = data.find("materials"); it != data.end() && it->is_object()) {
++      read(*it, "field", config.look.field);
++      read(*it, "menu", config.look.menu);
++      read(*it, "panel", config.look.panel);
++    }
++    if (const auto it = data.find("user_icons"); it != data.end() && it->is_object()) {
++      for (const auto& [name, icon] : it->items()) {
++        if (icon.is_string()) {
++          config.userIcons[name] = icon.get<std::string>();
++        }
++      }
++    }
++    if (const auto it = data.find("commands"); it != data.end() && it->is_object()) {
++      for (const auto& [key, action] : kActionKeys) {
++        const auto command = it->find(key);
++        if (command == it->end() || !command->is_array() || command->empty()) {
++          continue;
++        }
++        std::vector<std::string> argv;
++        for (const auto& word : *command) {
++          if (word.is_string()) {
++            argv.push_back(word.get<std::string>());
++          }
++        }
++        if (argv.size() == command->size()) {
++          config.commands[action] = std::move(argv);
++        }
++      }
++    }
++    return config;
++  }
++
++  std::string currentWallpaper(const Config& config) {
++    std::error_code error;
++    if (!config.wallpaperFile.empty()) {
++      std::ifstream file(config.wallpaperFile);
++      std::string path;
++      std::getline(file, path);
++      if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
++        return path;
++      }
++    }
++    if (!config.wallpaper.starts_with('#') && std::filesystem::is_regular_file(config.wallpaper, error)) {
++      return config.wallpaper;
++    }
++    return {};
++  }
++
++} // namespace login
+diff --git a/src/login/login_config.h b/src/login/login_config.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..016b211e286dea344aeab4a42ec04c9971d74315
+--- /dev/null
++++ b/src/login/login_config.h
+@@ -0,0 +1,43 @@
++#pragma once
++
++#include "login/login_model.h"
++#include "render/core/color.h"
++
++#include <chrono>
++#include <map>
++#include <string>
++#include <vector>
++
++namespace login {
++
++  // The file named with --config, in JSON. Every key is optional.
++  struct Config {
++    Look look;
++
++    // An image, or a colour as #rrggbb.
++    std::string wallpaper;
++    // A text file naming the image to use instead, for a wallpaper that changes.
++    std::string wallpaperFile;
++    Color accent = rgbHex(0x0A84FF);
++    Color onAccent = rgbHex(0xFFFFFF);
++
++    std::map<std::string, std::string> userIcons;
++    std::string defaultUser;
++    std::string defaultSession;
++    // Remembers the last user and session of the login screen.
++    std::string stateFile;
++    std::chrono::seconds requestTimeout{60};
++    bool fingerprint = false;
++
++    // What each power action runs. An action without a command is not offered.
++    std::map<PowerAction, std::vector<std::string>> commands;
++  };
++
++  // Settings that cannot be read keep their defaults: a mistake in a file must not lock
++  // anyone out.
++  [[nodiscard]] Config loadConfig(const std::string& path);
++
++  // The image to show now, or an empty string for the plain colour.
++  [[nodiscard]] std::string currentWallpaper(const Config& config);
++
++} // namespace login
+diff --git a/src/login/login_glass.cpp b/src/login/login_glass.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4c5dbc0187a7e469f1311c7193cafc82c0b3433
+--- /dev/null
++++ b/src/login/login_glass.cpp
+@@ -0,0 +1,426 @@
++#include "login/login_glass.h"
++
++#include "render/backend/render_backend.h"
++#include "render/backend/render_extension.h"
++#include "render/core/shader_program.h"
++
++#include <GLES2/gl2.h>
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <string>
++#include <unordered_map>
++
++namespace login {
++
++  namespace {
++
++    constexpr char kVertexShader[] = R"(
++precision highp float;
++attribute vec2 a_position;
++uniform vec2 u_surfaceSize;
++uniform vec2 u_quadSize;
++uniform vec2 u_quadOrigin;
++uniform mat3 u_transform;
++varying vec2 v_local;
++varying vec2 v_surface;
++
++void main() {
++    v_local = u_quadOrigin + a_position * u_quadSize;
++    v_surface = (u_transform * vec3(v_local, 1.0)).xy;
++    vec2 normalized = v_surface / u_surfaceSize;
++    gl_Position = vec4(normalized.x * 2.0 - 1.0, 1.0 - normalized.y * 2.0, 0.0, 1.0);
++}
++)";
++
++    // The wallpaper as it lies under the surface, scaled to cover it.
++    constexpr char kBackdrop[] = R"(
++precision highp float;
++uniform vec2 u_surfaceSize;
++uniform sampler2D u_near;
++uniform sampler2D u_far;
++uniform float u_farMix;
++uniform vec2 u_imageSize; // zero without an image
++uniform vec3 u_solid;
++varying vec2 v_local;
++varying vec2 v_surface;
++
++const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
++
++vec3 backdropAt(vec2 p) {
++    if (u_imageSize.x <= 0.0)
++        return u_solid;
++    float cover = max(u_surfaceSize.x / u_imageSize.x, u_surfaceSize.y / u_imageSize.y);
++    vec2 uv = clamp((p - 0.5 * u_surfaceSize) / (u_imageSize * cover) + 0.5, 0.0, 1.0);
++    return mix(texture2D(u_near, uv).rgb, texture2D(u_far, uv).rgb, u_farMix);
++}
++
++// The light around a point, without the detail that would show as patches.
++vec3 lightAround(vec2 p, float reach) {
++    if (u_imageSize.x <= 0.0)
++        return u_solid;
++    float cover = max(u_surfaceSize.x / u_imageSize.x, u_surfaceSize.y / u_imageSize.y);
++    vec2 scale = 1.0 / (u_imageSize * cover);
++    vec2 uv = (p - 0.5 * u_surfaceSize) * scale + 0.5;
++    vec3 sum = vec3(0.0);
++    for (int i = 0; i < 16; ++i) {
++        float n = float(i);
++        float angle = 2.3999632 * n;
++        vec2 offset = reach * sqrt((n + 0.5) / 16.0) * vec2(cos(angle), sin(angle));
++        sum += texture2D(u_far, clamp(uv + offset * scale, 0.0, 1.0)).rgb;
++    }
++    return sum / 16.0;
++}
++
++// How far a chroma can grow at this luma before a channel leaves 0..1.
++float room(vec3 chroma, float luma) {
++    float high = max(max(chroma.r, chroma.g), chroma.b);
++    float low  = min(min(chroma.r, chroma.g), chroma.b);
++    return min((1.0 - luma) / max(high, 1e-4), luma / max(-low, 1e-4));
++}
++
++float noise(vec2 p) {
++    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
++}
++)";
++
++    constexpr char kGlassMain[] = R"(
++uniform vec2 u_size;
++uniform float u_radius;
++uniform float u_pixel;     // buffer pixels per unit
++uniform vec4 u_tone;       // slope, lift, knee, ceiling in 0..1
++uniform float u_saturation;
++uniform vec2 u_lens;       // band, shift
++uniform vec4 u_rim;        // top, bottom, side, inner half
++uniform float u_rimWidth;  // in buffer pixels
++uniform vec2 u_glow;       // strength, depth
++uniform vec3 u_outline;    // ends, sides, width in buffer pixels
++uniform vec3 u_shadow;     // drop, blur, alpha
++uniform float u_opacity;
++
++float distanceTo(vec2 p) {
++    vec2 q = abs(p - 0.5 * u_size) - 0.5 * u_size + u_radius;
++    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - u_radius;
++}
++
++vec2 normalAt(vec2 p) {
++    vec2 c = p - 0.5 * u_size;
++    vec2 q = abs(c) - 0.5 * u_size + u_radius;
++    vec2 n = min(q.x, q.y) > 0.0 ? normalize(q) : (q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
++    return n * vec2(c.x < 0.0 ? -1.0 : 1.0, c.y < 0.0 ? -1.0 : 1.0);
++}
++
++float softStep(float x) {
++    return x / sqrt(1.0 + x * x);
++}
++
++vec3 applyTone(vec3 backdrop) {
++    float luma  = dot(backdrop, LUMA);
++    vec3 chroma = backdrop - luma;
++    chroma *= min(u_saturation, max(room(chroma, luma), 1.0));
++
++    float toned = u_tone.x * luma + u_tone.y;
++    float head  = max(u_tone.w - u_tone.z, 1e-3);
++    if (toned > u_tone.z) {
++        float e = exp(-2.0 * (toned - u_tone.z) / head);
++        toned = u_tone.z + head * (1.0 - e) / (1.0 + e);
++    }
++    chroma *= luma > 1e-3 ? min((toned - u_tone.y) / luma, u_tone.x) : u_tone.x;
++    return toned + chroma * min(room(chroma, toned), 1.0);
++}
++
++float facing(vec2 normal, float ends, float sides) {
++    float upright = 1.0 - abs(normal.x);
++    float lateral = 1.0 - abs(normal.y);
++    return upright * ends + lateral * sides + (1.0 - upright - lateral) * min(ends, sides);
++}
++
++// The edge is drawn as in HyprGlass (COMPOSITE in MaterialShaders.hpp): mixed as light, and read
++// through a smooth window. Otherwise its thin lines turn into beads along a curve.
++const float GAMMA = 2.2;
++const float WINDOW = 0.7;
++
++vec3 light(vec3 value) {
++    return pow(max(value, 0.0), vec3(GAMMA));
++}
++
++float within(float depth) {
++    return smoothstep(-WINDOW, WINDOW, depth);
++}
++
++float covered(float depth, float from, float to) {
++    return within(depth - from) - within(depth - to);
++}
++
++void main() {
++    float edge = distanceTo(v_local);
++    vec2 normal = normalAt(v_local);
++    float depth = -edge * u_pixel;
++
++    float thickness = min(u_size.x, u_size.y);
++    float band  = min(u_lens.x, 0.5 * thickness);
++    float shift = min(u_lens.y, 0.75 * thickness);
++    float bend  = band > 0.0 ? shift * pow(clamp(1.0 + edge / band, 0.0, 1.0), 2.2) : 0.0;
++
++    vec3 color = applyTone(backdropAt(v_surface - normal * bend));
++    if (u_glow.y > 0.0) {
++        float fall = pow(clamp(1.0 + edge / u_glow.y, 0.0, 1.0), 1.5);
++        color += u_glow.x * fall * facing(normal, 1.0, 0.0) * (1.0 - covered(depth, 0.0, u_rimWidth));
++    }
++    color += (noise(gl_FragCoord.xy) - 0.5) / 255.0;
++
++    color = clamp(color, 0.0, 1.0);
++
++    // From inside to outside: glass, the two halves of the rim, the outline, the bare wallpaper.
++    float lit = facing(normal, normal.y < 0.0 ? u_rim.x : u_rim.y, u_rim.z);
++    float inside = within(depth);
++    float outer  = covered(depth, 0.0, 0.5 * u_rimWidth);
++    float inner  = covered(depth, 0.5 * u_rimWidth, u_rimWidth);
++    float line   = covered(depth, -u_outline.z, 0.0);
++    vec3 shape = light(min(color + lit, 1.0)) * outer + light(min(color + lit * u_rim.w, 1.0)) * inner
++               + light(color) * max(inside - outer - inner, 0.0);
++
++    float behind = max(1.0 - inside - line, 0.0) + line * pow(1.0 - facing(normal, u_outline.x, u_outline.y), GAMMA);
++    if (u_shadow.z > 0.0 && inside < 1.0) {
++        float far = distanceTo(v_local - vec2(0.0, u_shadow.x)) / max(0.5 * u_shadow.y, 1.0);
++        float dark = 0.5 - 0.5 * softStep(1.3 * far);
++        // The quad ends here: reach nothing at its border.
++        dark *= clamp(2.0 - 0.8 * far, 0.0, 1.0);
++        behind *= pow(1.0 - u_shadow.z * dark, GAMMA);
++    }
++
++    // The framebuffer blends encoded values: follow the mix of light at the wallpaper's local average.
++    vec3 around = clamp(backdropAt(v_surface), 0.004, 1.0);
++    vec3 mixed = pow(shape + behind * light(around), vec3(1.0 / GAMMA));
++    float past = min(behind * pow(dot(around, LUMA) / max(dot(mixed, LUMA), 0.004), GAMMA - 1.0), 1.0);
++    gl_FragColor = vec4(max(mixed - past * around, 0.0), 1.0 - past) * u_opacity;
++}
++)";
++
++    constexpr char kTextMain[] = R"(
++uniform vec2 u_size;
++uniform sampler2D u_mask;
++uniform vec2 u_maskSize;
++uniform float u_opacity;
++
++void main() {
++    vec2 uv = v_local / u_size;
++    vec4 mask = texture2D(u_mask, uv);
++    vec2 slope = (mask.rg - 0.5) * 2.0 * mask.b;
++
++    // The letters bend the light a little where they are rounded, and hold back its colour.
++    vec3 behind = lightAround(v_surface - slope * 10.0, 48.0);
++    float luma = dot(behind, LUMA);
++    vec3 chroma = (behind - luma) * 1.25;
++    float light = mix(luma, 1.0, 0.68);
++    vec3 color = light + chroma * min(room(chroma, light), 1.0);
++
++    // Lit from above: a bright upper and lower lip, a soft dip between them.
++    float rounded = min(length(slope), 1.0);
++    color += 0.30 * max(slope.y, 0.0) + 0.16 * max(-slope.y, 0.0) - 0.10 * rounded * mask.b;
++    color = clamp(color, 0.0, 1.0);
++
++    // A thin dark line outside keeps the shape against a wallpaper just as light.
++    vec2 texel = 1.0 / u_maskSize;
++    float around = max(max(texture2D(u_mask, uv + vec2(texel.x, 0.0)).a, texture2D(u_mask, uv - vec2(texel.x, 0.0)).a),
++                       max(texture2D(u_mask, uv + vec2(0.0, texel.y)).a, texture2D(u_mask, uv - vec2(0.0, texel.y)).a));
++    float outline = 0.22 * max(around - mask.a, 0.0);
++    gl_FragColor = vec4(color * mask.a, mask.a + (1.0 - mask.a) * outline) * u_opacity;
++}
++)";
++
++    // Black over the wallpaper, as much as white text needs: always a little, and more where the
++    // picture is light.
++    constexpr char kShadeMain[] = R"(
++uniform vec2 u_size;
++uniform float u_textTop; // where the text near the bottom starts
++uniform float u_opacity;
++
++float ramp(float x, float from, float to, float low, float high) {
++    return mix(low, high, clamp((x - from) / (to - from), 0.0, 1.0));
++}
++
++void main() {
++    float y = v_local.y / u_size.y;
++    float top = y < 0.034 ? ramp(y, 0.0, 0.034, 0.42, 0.26)
++              : y < 0.152 ? ramp(y, 0.034, 0.152, 0.26, 0.10) : ramp(y, 0.152, 0.38, 0.10, 0.0);
++    float bottom = y < 0.745 ? ramp(y, 0.62, 0.745, 0.0, 0.13)
++                 : y < 0.87 ? ramp(y, 0.745, 0.87, 0.13, 0.23) : ramp(y, 0.87, 1.0, 0.23, 0.30);
++
++    float luma = dot(lightAround(v_surface, 90.0), LUMA);
++    // The date and the clock are large; the status items are not.
++    float highest = mix(0.54, 0.72, smoothstep(0.02, 0.10, y));
++    float topNeed = (1.0 - highest / max(luma, highest)) * (1.0 - smoothstep(0.12, 0.34, y));
++    float bottomNeed = (1.0 - 0.54 / max(luma, 0.54)) * smoothstep(u_textTop - 0.14, u_textTop, y);
++
++    float alpha = max(max(top, topNeed), max(bottom, bottomNeed));
++    alpha = clamp(alpha + (noise(gl_FragCoord.xy) - 0.5) / 255.0, 0.0, 1.0);
++    gl_FragColor = vec4(0.0, 0.0, 0.0, alpha * u_opacity);
++}
++)";
++
++    class Program : public RenderExtension {
++    public:
++      void ensure(const char* fragmentMain) {
++        if (m_program.isValid()) {
++          return;
++        }
++        m_program.create(kVertexShader, (std::string(kBackdrop) + fragmentMain).c_str());
++        m_locations.clear();
++        m_position = static_cast<GLuint>(glGetAttribLocation(m_program.id(), "a_position"));
++      }
++      void destroy() override { m_program.destroy(); }
++      void abandon() noexcept override { m_program.abandon(); }
++
++      GLint operator[](const char* name) {
++        const auto [it, added] = m_locations.try_emplace(name, -1);
++        if (added) {
++          it->second = glGetUniformLocation(m_program.id(), name);
++        }
++        return it->second;
++      }
++
++      void begin(const CustomDrawContext& context, const Backdrop& backdrop, float farMix) {
++        glUseProgram(m_program.id());
++        glUniform2f((*this)["u_surfaceSize"], context.surfaceWidth, context.surfaceHeight);
++        glUniformMatrix3fv((*this)["u_transform"], 1, GL_FALSE, context.transform.m.data());
++        glUniform1f((*this)["u_opacity"], context.opacity);
++        glUniform2f((*this)["u_size"], context.width, context.height);
++        glUniform3f((*this)["u_solid"], backdrop.solid.r, backdrop.solid.g, backdrop.solid.b);
++        const bool image = backdrop.near.valid() && backdrop.far.valid();
++        glUniform2f((*this)["u_imageSize"], image ? backdrop.imageWidth : 0.0F, image ? backdrop.imageHeight : 0.0F);
++        glUniform1f((*this)["u_farMix"], farMix);
++        bind(1, backdrop.far, "u_far");
++        bind(0, backdrop.near, "u_near");
++      }
++
++      void bind(int unit, TextureId texture, const char* name) {
++        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + unit));
++        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture.value()));
++        glUniform1i((*this)[name], unit);
++      }
++
++      void quad(float left, float top, float width, float height) {
++        constexpr std::array<GLfloat, 12> kCorners = {
++            0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 1.0F, 1.0F, 0.0F, 1.0F, 1.0F,
++        };
++        glUniform2f((*this)["u_quadOrigin"], left, top);
++        glUniform2f((*this)["u_quadSize"], width, height);
++        glEnableVertexAttribArray(m_position);
++        glVertexAttribPointer(m_position, 2, GL_FLOAT, GL_FALSE, 0, kCorners.data());
++        glDrawArrays(GL_TRIANGLES, 0, 6);
++        glDisableVertexAttribArray(m_position);
++        glActiveTexture(GL_TEXTURE0);
++      }
++
++    private:
++      ShaderProgram m_program;
++      GLuint m_position = 0;
++      std::unordered_map<std::string, GLint> m_locations;
++    };
++
++    class GlassProgram final : public Program {};
++    class GlassTextProgram final : public Program {};
++    class ShadeProgram final : public Program {};
++
++    template <typename T> bool assign(T& field, const T& value) {
++      if (field == value) {
++        return false;
++      }
++      field = value;
++      return true;
++    }
++
++  } // namespace
++
++  void GlassNode::setMaterial(const GlassMaterial& material) {
++    if (assign(m_material, material)) {
++      markPaintDirty();
++    }
++  }
++
++  void GlassNode::setBackdrop(const Backdrop& backdrop) {
++    if (assign(m_backdrop, backdrop)) {
++      markPaintDirty();
++    }
++  }
++
++  void GlassNode::setRadius(float radius) {
++    if (assign(m_radius, radius)) {
++      markPaintDirty();
++    }
++  }
++
++  void GlassNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
++    if (context.width <= 0.0F || context.height <= 0.0F) {
++      return;
++    }
++    const auto& m = m_material;
++    auto& program = backend.extension<GlassProgram>();
++    program.ensure(kGlassMain);
++    program.begin(context, m_backdrop, m.farMix);
++
++    const float pixel = context.pixelScaleX;
++    glUniform1f(program["u_radius"], std::min(m_radius, 0.5F * std::min(context.width, context.height)));
++    glUniform1f(program["u_pixel"], pixel);
++    glUniform4f(program["u_tone"], m.slope, m.lift / 255.0F, m.knee / 255.0F, std::max(m.ceiling, m.knee) / 255.0F);
++    glUniform1f(program["u_saturation"], m.saturation);
++    glUniform2f(program["u_lens"], m.lensBandPx, m.lensShiftPx);
++    glUniform4f(program["u_rim"], m.rimTop, m.rimBottom, m.rimSide, m.rimInner);
++    glUniform1f(program["u_rimWidth"], m.rimPx * pixel);
++    glUniform2f(program["u_glow"], m.glow, m.glowPx);
++    glUniform3f(program["u_outline"], m.outlineEnds, m.outlineSides, m.outlinePx * pixel);
++    glUniform3f(program["u_shadow"], m.shadowYPx, m.shadowBlurPx, m.shadowAlpha);
++
++    const float margin = 2.0F + (m.shadowAlpha > 0.0F ? 1.25F * m.shadowBlurPx + m.shadowYPx : 0.0F);
++    program.quad(-margin, -margin, context.width + 2.0F * margin, context.height + 2.0F * margin);
++  }
++
++  void GlassTextNode::setMask(TextureId mask) {
++    if (assign(m_mask, mask)) {
++      markPaintDirty();
++    }
++  }
++
++  void GlassTextNode::setBackdrop(const Backdrop& backdrop) {
++    if (assign(m_backdrop, backdrop)) {
++      markPaintDirty();
++    }
++  }
++
++  void GlassTextNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
++    if (!m_mask.valid() || context.width <= 0.0F || context.height <= 0.0F) {
++      return;
++    }
++    auto& program = backend.extension<GlassTextProgram>();
++    program.ensure(kTextMain);
++    program.begin(context, m_backdrop, 0.5F);
++    program.bind(2, m_mask, "u_mask");
++    glUniform2f(program["u_maskSize"], context.width * context.pixelScaleX, context.height * context.pixelScaleY);
++    program.quad(0.0F, 0.0F, context.width, context.height);
++  }
++
++  void ShadeNode::setBackdrop(const Backdrop& backdrop) {
++    if (assign(m_backdrop, backdrop)) {
++      markPaintDirty();
++    }
++  }
++
++  void ShadeNode::setTextTop(float share) {
++    if (assign(m_textTop, share)) {
++      markPaintDirty();
++    }
++  }
++
++  void ShadeNode::draw(RenderBackend& backend, const CustomDrawContext& context) const {
++    if (context.width <= 0.0F || context.height <= 0.0F) {
++      return;
++    }
++    auto& program = backend.extension<ShadeProgram>();
++    program.ensure(kShadeMain);
++    program.begin(context, m_backdrop, 1.0F);
++    glUniform1f(program["u_textTop"], m_textTop);
++    program.quad(0.0F, 0.0F, context.width, context.height);
++  }
++
++} // namespace login
+diff --git a/src/login/login_glass.h b/src/login/login_glass.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..99ffcfd4723eab3a76c3dc0dade85c18c317ad3d
+--- /dev/null
++++ b/src/login/login_glass.h
+@@ -0,0 +1,110 @@
++#pragma once
++
++#include "render/core/color.h"
++#include "render/core/texture_handle.h"
++#include "render/scene/custom_draw_node.h"
++
++#include <cstdint>
++#include <vector>
++
++// Liquid Glass for a surface whose compositor supplies none: the session lock and the login
++// screen. It bends and tones a blurred copy of the wallpaper, with the numbers and the
++// formulas the compositor uses for the shell's materials.
++namespace login {
++
++  // One material as the compositor receives it: lengths in logical units, tones in 0-255.
++  struct GlassMaterial {
++    float slope = 0.64F;
++    float lift = 36.0F;
++    float knee = 86.0F;
++    float ceiling = 108.0F;
++    float saturation = 1.7F;
++    float nearPx = 7.0F;
++    float farPx = 22.6F;
++    float farMix = 0.5F;
++    float lensBandPx = 12.9F;
++    float lensShiftPx = 9.7F;
++    float rimPx = 1.08F;
++    float rimInner = 0.65F;
++    float rimTop = 0.25F;
++    float rimBottom = 0.25F;
++    float rimSide = 0.10F;
++    float glow = 0.035F;
++    float glowPx = 5.4F;
++    float outlinePx = 0.54F;
++    float outlineEnds = 0.85F;
++    float outlineSides = 0.85F;
++    float shadowYPx = 0.0F;
++    float shadowBlurPx = 0.0F;
++    float shadowAlpha = 0.0F;
++
++    bool operator==(const GlassMaterial&) const = default;
++  };
++
++  // What lies behind the glass: the wallpaper, blurred twice, covering the surface.
++  struct Backdrop {
++    TextureId near;
++    TextureId far;
++    float imageWidth = 0.0F;
++    float imageHeight = 0.0F;
++    Color solid = rgba(0.0F, 0.0F, 0.0F, 1.0F); // without an image
++
++    bool operator==(const Backdrop&) const = default;
++  };
++
++  class GlassNode final : public CustomDrawNode {
++  public:
++    GlassNode() { setHitTestVisible(false); }
++
++    void setMaterial(const GlassMaterial& material);
++    void setBackdrop(const Backdrop& backdrop);
++    void setRadius(float radius);
++
++    void draw(RenderBackend& backend, const CustomDrawContext& context) const override;
++
++  private:
++    GlassMaterial m_material;
++    Backdrop m_backdrop;
++    float m_radius = 0.0F;
++  };
++
++  // Text cut from the wallpaper's own light: the clock and the date. The mask holds the
++  // letters' coverage in alpha, and in the other channels how their edge is rounded.
++  struct GlyphMask {
++    std::vector<std::uint8_t> rgba;
++    int width = 0;
++    int height = 0;
++  };
++
++  class GlassTextNode final : public CustomDrawNode {
++  public:
++    GlassTextNode() { setHitTestVisible(false); }
++
++    void setMask(TextureId mask);
++    void setBackdrop(const Backdrop& backdrop);
++
++    void draw(RenderBackend& backend, const CustomDrawContext& context) const override;
++
++  private:
++    TextureId m_mask;
++    Backdrop m_backdrop;
++  };
++
++  // Darkens the wallpaper behind the text at the top and near the bottom, which keeps white
++  // letters readable on a picture of any brightness.
++  class ShadeNode final : public CustomDrawNode {
++  public:
++    ShadeNode() { setHitTestVisible(false); }
++
++    void setBackdrop(const Backdrop& backdrop);
++    // Where the text near the bottom starts, as a share of the height.
++    void setTextTop(float share);
++
++    void draw(RenderBackend& backend, const CustomDrawContext& context) const override;
++
++  private:
++    Backdrop m_backdrop;
++    float m_textTop = 0.7F;
++  };
++
++} // namespace login
+diff --git a/src/login/login_model.h b/src/login/login_model.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..df4f51b8bf6d40d6788d652d8b998ceb8b0f7551
+--- /dev/null
++++ b/src/login/login_model.h
+@@ -0,0 +1,94 @@
++#pragma once
++
++#include "login/login_glass.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++// State of the login and lock screen. Every output shows the same model, so a password typed
++// on one display and submitted on another is one password.
++namespace login {
++
++  enum class Mode : std::uint8_t { Lock, Login };
++
++  struct User {
++    std::string name;
++    std::string displayName;
++    std::string icon; // image file, may be empty
++  };
++
++  enum class PowerAction : std::uint8_t { Sleep, DisplaysOff, Restart, RestartToFirmware, ShutDown };
++
++  [[nodiscard]] constexpr bool needsConfirmation(PowerAction action) noexcept {
++    return action != PowerAction::Sleep && action != PowerAction::DisplaysOff;
++  }
++
++  enum class Network : std::uint8_t { None, Wired, Wireless };
++
++  struct Media {
++    std::string title;
++    std::string artist;
++    std::string artwork; // local file, may be empty
++    bool playing = false;
++    bool canGoPrevious = false;
++    bool canGoNext = false;
++
++    bool operator==(const Media&) const = default;
++  };
++
++  struct Model {
++    Mode mode = Mode::Lock;
++
++    std::vector<User> users;
++    std::optional<std::size_t> selectedUser; // none: the list of users is shown
++
++    std::vector<std::string> sessions; // empty where there is nothing to choose
++    std::size_t selectedSession = 0;
++
++    // What is typed so far. Wiped with clearSecret().
++    std::string password;
++    // The question asks for something that is no secret, such as a one-time code.
++    bool echo = false;
++    std::string placeholder;
++    std::string message;
++    bool refused = false;       // the message is about the last answer
++    bool busy = false;          // an answer is being checked
++    bool unavailable = false;   // nobody can log in here any more
++    std::uint32_t refusals = 0; // counts wrong answers, each one shakes the field
++
++    std::vector<PowerAction> powerActions;
++    std::optional<PowerAction> confirming;
++    int confirmSecondsLeft = 0;
++
++    std::string keyboardLayout; // empty with a single layout
++    bool capsLock = false;
++    Network network = Network::None;
++    std::optional<int> batteryPercent;
++    bool batteryCharging = false;
++    std::optional<Media> media;
++
++    std::string date;
++    std::string time;
++  };
++
++  inline void clearSecret(std::string& secret) {
++    explicit_bzero(secret.data(), secret.size());
++    secret.clear();
++  }
++
++  // The appearance both screens share, from the configuration file.
++  struct Look {
++    std::string font = "Inter";
++    std::string dateFormat = "%a %b %-d";
++    std::string timeFormat = "%-I:%M";
++    GlassMaterial field;
++    GlassMaterial menu;
++    GlassMaterial panel;
++  };
++
++} // namespace login
+diff --git a/src/login/login_users.cpp b/src/login/login_users.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..edd134988f9d9810d12f7e865325a602e035561b
+--- /dev/null
++++ b/src/login/login_users.cpp
+@@ -0,0 +1,72 @@
++#include "login/login_users.h"
++
++#include <algorithm>
++#include <filesystem>
++#include <pwd.h>
++#include <string_view>
++#include <unistd.h>
++#include <unordered_set>
++
++namespace login {
++
++  namespace {
++
++    // The range login.defs gives to people; service accounts and "nobody" lie outside it.
++    constexpr uid_t kFirstUser = 1000;
++    constexpr uid_t kLastUser = 60000;
++
++    User describe(const passwd& entry, const UserIcons& icons) {
++      User user{.name = entry.pw_name, .displayName = {}, .icon = {}};
++      if (entry.pw_gecos != nullptr) {
++        // The full name is the first field of the comment.
++        const std::string_view comment = entry.pw_gecos;
++        user.displayName = comment.substr(0, comment.find(','));
++      }
++      if (user.displayName.empty()) {
++        user.displayName = user.name;
++      }
++
++      std::error_code error;
++      const auto readable = [&error](const std::string& path) {
++        return std::filesystem::is_regular_file(path, error) && ::access(path.c_str(), R_OK) == 0;
++      };
++      if (const auto icon = icons.find(user.name); icon != icons.end() && readable(icon->second)) {
++        user.icon = icon->second;
++      } else if (const std::string shared = "/var/lib/AccountsService/icons/" + user.name; readable(shared)) {
++        user.icon = shared;
++      }
++      return user;
++    }
++
++    bool canLogIn(const passwd& entry) {
++      const std::string_view shell = entry.pw_shell != nullptr ? entry.pw_shell : "";
++      return entry.pw_uid >= kFirstUser
++          && entry.pw_uid <= kLastUser
++          && !shell.ends_with("/nologin")
++          && !shell.ends_with("/false");
++    }
++
++  } // namespace
++
++  std::vector<User> loginUsers(const UserIcons& icons) {
++    std::vector<User> users;
++    std::unordered_set<std::string> seen;
++    setpwent();
++    while (const passwd* entry = getpwent()) {
++      if (canLogIn(*entry) && seen.insert(entry->pw_name).second) {
++        users.push_back(describe(*entry, icons));
++      }
++    }
++    endpwent();
++    std::ranges::sort(users, {}, &User::displayName);
++    return users;
++  }
++
++  User currentUser(const UserIcons& icons) {
++    if (const passwd* entry = getpwuid(getuid()); entry != nullptr) {
++      return describe(*entry, icons);
++    }
++    return {};
++  }
++
++} // namespace login
+diff --git a/src/login/login_users.h b/src/login/login_users.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0fd6f3d941ddfc92b4d0dc37a86934717c9ef22
+--- /dev/null
++++ b/src/login/login_users.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include "login/login_model.h"
++
++#include <map>
++#include <string>
++#include <vector>
++
++namespace login {
++
++  using UserIcons = std::map<std::string, std::string>;
++
++  // People who can log in, by the name shown.
++  [[nodiscard]] std::vector<User> loginUsers(const UserIcons& icons);
++  [[nodiscard]] User currentUser(const UserIcons& icons);
++
++} // namespace login
+diff --git a/src/login/login_view.cpp b/src/login/login_view.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2eae41621f5a902789e6b70d3cf54852ebafd7f
+--- /dev/null
++++ b/src/login/login_view.cpp
+@@ -0,0 +1,1053 @@
++#include "login/login_view.h"
++
++#include "core/deferred_call.h"
++#include "core/input/key_modifiers.h"
++#include "i18n/i18n.h"
++#include "login/clock_face.h"
++#include "render/animation/animation_manager.h"
++#include "render/core/render_styles.h"
++#include "render/core/renderer.h"
++#include "render/scene/input_area.h"
++#include "render/scene/input_dispatcher.h"
++#include "shell/dialogs/dialog_parts.h"
++#include "ui/builders.h"
++#include "ui/controls/context_menu.h"
++#include "ui/controls/image.h"
++#include "ui/controls/input.h"
++#include "ui/controls/scroll_view.h"
++#include "ui/controls/spinner.h"
++#include "ui/design.h"
++#include "ui/kit.h"
++#include "ui/style.h"
++
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <numbers>
++#include <utility>
++#include <xkbcommon/xkbcommon-keysyms.h>
++
++namespace login {
++
++  namespace {
++
++    using design::pt;
++
++    // Places on the macOS 27 login window, in points, for a screen kScreenHeight tall. Taller
++    // screens move them apart in proportion; only the clock grows with them, up to a limit.
++    constexpr float kScreenHeight = 881.0F;
++    constexpr float kDateCenter = 95.0F;
++    constexpr float kFieldCenterFromBottom = 83.0F;
++    constexpr float kListFromBottom = 113.0F;
++    constexpr float kLargestClock = 1.35F;
++
++    constexpr float kStatusCenter = pt(14);
++    constexpr float kStatusMargin = pt(14);
++    constexpr float kStatusGap = pt(6);
++    constexpr float kStatusItem = pt(24);
++    constexpr float kStatusItemWidth = pt(32);
++    constexpr float kStatusGlyph = pt(17);
++
++    constexpr float kAvatar = pt(54);
++    constexpr float kAvatarToName = pt(12);
++    constexpr float kNameToField = pt(14);
++    constexpr float kFieldWidth = pt(172);
++    constexpr float kFieldHeight = pt(28);
++    constexpr float kFieldInset = pt(12);
++    constexpr float kFieldButton = pt(20);
++    constexpr float kFieldToMessage = pt(10);
++    constexpr float kMessageLine = pt(16);
++    constexpr float kMessageWidth = pt(340);
++    constexpr float kListAvatar = pt(44);
++    constexpr float kListRow = pt(58);
++    constexpr float kListName = pt(260);
++    constexpr float kListInset = pt(8);
++    constexpr float kListGap = pt(24);
++
++    constexpr float kMediaWidth = pt(320);
++    constexpr float kMediaHeight = pt(64);
++    constexpr float kMediaInset = pt(10);
++    constexpr float kArtwork = pt(44);
++    constexpr float kMediaButton = pt(28);
++    constexpr float kMediaToUser = pt(36);
++
++    constexpr float kAlertPadding = pt(14);
++    constexpr float kAlertIcon = pt(52);
++
++    constexpr float kLeaveMs = 180.0F;
++    constexpr float kWallpaperFadeMs = 300.0F;
++    constexpr float kShakeMs = 420.0F;
++    constexpr float kShakeReach = 10.0F;
++
++    constexpr std::int32_t kFirstPowerEntry = 1000;
++
++    // Text straight on the wallpaper keeps a faint edge against light pictures.
++    void setOnWallpaper(Label& label) { label.setShadow(rgba(0.0F, 0.0F, 0.0F, 0.28F), 0.0F, 1.0F); }
++
++    void place(Node& node, float x, float y) { node.setPosition(std::round(x), std::round(y)); }
++
++    void fitLabel(Label& label, Renderer& renderer) { label.layout(renderer); }
++
++    std::string powerLabel(PowerAction action) {
++      switch (action) {
++      case PowerAction::Sleep:
++        return i18n::tr("session.menu.suspend");
++      case PowerAction::DisplaysOff:
++        return i18n::tr("login.displays-off");
++      case PowerAction::Restart:
++        return i18n::tr("session.menu.reboot");
++      case PowerAction::RestartToFirmware:
++        return i18n::tr("session.menu.reboot-uefi");
++      case PowerAction::ShutDown:
++        return i18n::tr("session.menu.shutdown");
++      }
++      return {};
++    }
++
++    std::string confirmTitle(PowerAction action) {
++      switch (action) {
++      case PowerAction::RestartToFirmware:
++        return i18n::tr("session.confirm.reboot-uefi.title");
++      case PowerAction::ShutDown:
++        return i18n::tr("session.confirm.shutdown.title");
++      default:
++        return i18n::tr("session.confirm.reboot.title");
++      }
++    }
++
++    std::string confirmMessage(PowerAction action, int seconds) {
++      switch (action) {
++      case PowerAction::RestartToFirmware:
++        return i18n::trp("session.confirm.reboot-uefi.body", seconds);
++      case PowerAction::ShutDown:
++        return i18n::trp("session.confirm.shutdown.body", seconds);
++      default:
++        return i18n::trp("session.confirm.reboot.body", seconds);
++      }
++    }
++
++    const char* batteryGlyph(int percent, bool charging) {
++      if (charging) {
++        return "battery-charging";
++      }
++      if (percent > 85) {
++        return "battery-4";
++      }
++      if (percent > 60) {
++        return "battery-3";
++      }
++      if (percent > 35) {
++        return "battery-2";
++      }
++      return percent > 10 ? "battery-1" : "battery-0";
++    }
++
++  } // namespace
++
++  LoginView::LoginView(const Model& model, const Look& look, const ViewActions& actions)
++      : m_model(model), m_look(look), m_actions(actions) {
++    m_root.addChild(ui::box({.out = &m_plain}));
++    m_plain->setHitTestVisible(false);
++    m_root.addChild(ui::image({.out = &m_wallpaper, .fit = ImageFit::Cover}));
++    m_wallpaper->setHitTestVisible(false);
++
++    auto content = ui::node({.out = &m_content});
++    // Everything here lies on the wallpaper or on glass, which is dark in both appearances.
++    content->setOnGlass(true);
++    m_root.addChild(std::move(content));
++
++    m_shade = static_cast<ShadeNode*>(m_content->addChild(std::make_unique<ShadeNode>()));
++
++    m_clock = static_cast<GlassTextNode*>(m_content->addChild(std::make_unique<GlassTextNode>()));
++
++    buildUser();
++    buildMedia();
++    buildStatus();
++
++    auto menuCatcher = ui::inputArea({.out = &m_menuCatcher});
++    menuCatcher->setOnPress([this](const InputArea::PointerData& data) {
++      if (data.pressed) {
++        later([this] { closeMenu(); });
++      }
++    });
++    menuCatcher->setVisible(false);
++    m_content->addChild(std::move(menuCatcher));
++    m_menu = addPanel(*m_content, m_look.menu, design::radius::menu);
++    auto menuControl = std::make_unique<ContextMenuControl>();
++    m_menuControl = static_cast<ContextMenuControl*>(m_menu.node->addChild(std::move(menuControl)));
++    m_menuControl->setOnActivate([this](const ContextMenuControlEntry& entry) {
++      later([this, entry] { activate(entry); });
++    });
++    m_menuControl->setRedrawCallback([this] { m_content->markPaintDirty(); });
++    m_menu.node->setVisible(false);
++
++    m_content->addChild(ui::inputArea({.out = &m_alertCatcher}));
++    m_alertCatcher->setVisible(false);
++    m_alert = addPanel(*m_content, m_look.panel, design::radius::alert);
++    m_alert.node->setVisible(false);
++  }
++
++  LoginView::~LoginView() = default;
++
++  LoginView::Panel LoginView::addPanel(Node& parent, const GlassMaterial& material, float radius) {
++    Panel panel;
++    panel.node = parent.addChild(ui::node({}));
++    panel.glass = static_cast<GlassNode*>(panel.node->addChild(std::make_unique<GlassNode>()));
++    panel.glass->setMaterial(material);
++    panel.glass->setRadius(radius);
++    m_glass.push_back(panel.glass);
++    return panel;
++  }
++
++  Button* LoginView::addStatusButton(const std::string& glyph, std::function<void()> onClick) {
++    Button* button = nullptr;
++    m_status->addChild(
++        ui::button({
++            .out = &button,
++            .glyph = glyph,
++            .fontSize = design::type::body,
++            .glyphSize = kStatusGlyph,
++            .controlHeight = kStatusItem,
++            .customPalette = ui::kit::plainButtonPalette(),
++            .minWidth = kStatusItemWidth,
++            .paddingV = 0.0F,
++            .paddingH = pt(8),
++            .gap = pt(5),
++            .radius = Style::capsuleRadius(kStatusItem),
++            .onClick = std::move(onClick),
++        })
++    );
++    // The top edge of the screen would cut a ring around it.
++    button->setFocusRingPlacement(FocusRingPlacement::Inside);
++    return button;
++  }
++
++  void LoginView::buildStatus() {
++    m_content->addChild(ui::row({.out = &m_status, .align = FlexAlign::Center, .gap = kStatusGap}));
++    m_sessionButton = addStatusButton("device-desktop", [this] { openMenu(Menu::Sessions); });
++
++    m_status->addChild(
++        ui::row(
++            {.out = &m_layout, .align = FlexAlign::Center, .gap = pt(5), .paddingH = pt(6)},
++            ui::label({
++                .out = &m_layoutName,
++                .fontSize = design::type::body,
++                .fontWeight = FontWeight::Medium,
++                .color = ui::kit::label(),
++                .configure = setOnWallpaper,
++            }),
++            ui::glyph({.glyph = "keyboard", .glyphSize = kStatusGlyph, .color = ui::kit::label()})
++        )
++    );
++    m_status->addChild(
++        ui::row(
++            {.align = FlexAlign::Center, .gap = pt(5), .paddingH = pt(6)},
++            ui::label({
++                .out = &m_batteryLevel,
++                .fontSize = design::type::body,
++                .fontWeight = FontWeight::Medium,
++                .fontFeatures = "tnum=1",
++                .color = ui::kit::label(),
++                .visible = false,
++                .configure = setOnWallpaper,
++            }),
++            ui::glyph({
++                .out = &m_battery,
++                .glyph = "battery-4",
++                .glyphSize = kStatusGlyph,
++                .color = ui::kit::label(),
++                .visible = false,
++            }),
++            ui::glyph({
++                .out = &m_network,
++                .glyph = "wifi",
++                .glyphSize = kStatusGlyph,
++                .color = ui::kit::label(),
++                .visible = false,
++            })
++        )
++    );
++    m_powerButton = addStatusButton("shutdown", [this] { openMenu(Menu::Power); });
++  }
++
++  void LoginView::buildUser() {
++    m_content->addChild(ui::scrollView({.out = &m_listView, .viewportPaddingH = 0.0F, .viewportPaddingV = 0.0F}));
++    m_listView->setOverlayScrollbar(true);
++    m_list = m_listView->content();
++    m_list->setAlign(FlexAlign::Stretch);
++
++    m_single = m_content->addChild(ui::node({}));
++    m_avatarSlot = m_single->addChild(ui::node({.width = kAvatar, .height = kAvatar}));
++    m_single->addChild(
++        ui::label({
++            .out = &m_name,
++            .fontSize = design::type::heading,
++            .fontWeight = FontWeight::SemiBold,
++            .color = ui::kit::label(),
++            .maxWidth = kMessageWidth,
++            .maxLines = 1,
++            .configure = setOnWallpaper,
++        })
++    );
++
++    m_field = m_single->addChild(ui::node({.width = kFieldWidth, .height = kFieldHeight}));
++    m_fieldGlass = static_cast<GlassNode*>(m_field->addChild(std::make_unique<GlassNode>()));
++    m_fieldGlass->setMaterial(m_look.field);
++    m_fieldGlass->setRadius(kFieldHeight * 0.5F);
++    m_fieldGlass->setSize(kFieldWidth, kFieldHeight);
++    m_glass.push_back(m_fieldGlass);
++    m_field->addChild(
++        ui::input({
++            .out = &m_password,
++            .fontSize = design::type::body,
++            .controlHeight = kFieldHeight,
++            .horizontalPadding = kFieldInset,
++            .passwordMode = true,
++            .frameVisible = false,
++            .width = kFieldWidth,
++            .height = kFieldHeight,
++            .onChange = [this](const std::string& value) { m_actions.passwordChanged(value); },
++            .onSubmit = [this](const std::string&) { m_actions.submit(); },
++        })
++    );
++    m_password->setPlaceholderColor(colorSpecFromRole(ColorRole::OnSurface, 0.70F));
++    m_password->setFontWeight(FontWeight::Medium);
++    // The accent colour is too close to the glass over a coloured wallpaper.
++    m_password->setCaretColor(ui::kit::label());
++    m_field->addChild(
++        ui::glyph({
++            .out = &m_capsLock,
++            .glyph = "capslock",
++            .glyphSize = pt(15),
++            .color = ui::kit::label(),
++            .visible = false,
++        })
++    );
++    m_field->addChild(
++        ui::button({
++            .out = &m_submit,
++            .glyph = "arrow-right",
++            .glyphSize = pt(13),
++            .controlHeight = kFieldButton,
++            .customPalette =
++                [] {
++                  auto palette = ui::kit::plainButtonPalette();
++                  palette.normal.bg = colorSpecFromRole(ColorRole::OnSurface, Style::fillControlPressed);
++                  palette.hover.bg = colorSpecFromRole(ColorRole::OnSurface, 0.32F);
++                  palette.pressed.bg = colorSpecFromRole(ColorRole::OnSurface, 0.42F);
++                  return palette;
++                }(),
++            .padding = 0.0F,
++            .radius = kFieldButton * 0.5F,
++            .width = kFieldButton,
++            .height = kFieldButton,
++            .visible = false,
++            .onClick = [this] { m_actions.submit(); },
++        })
++    );
++    m_field->addChild(
++        ui::spinner({
++            .out = &m_spinner,
++            .color = ui::kit::label(),
++            .spinnerSize = pt(15),
++            .visible = false,
++        })
++    );
++
++    m_single->addChild(
++        ui::label({
++            .out = &m_message,
++            .fontSize = design::type::callout,
++            .fontWeight = FontWeight::Medium,
++            .color = ui::kit::label(),
++            .maxWidth = kMessageWidth,
++            .maxLines = 3,
++            .textAlign = TextAlign::Center,
++            .configure = setOnWallpaper,
++        })
++    );
++    m_single->addChild(
++        ui::button({
++            .out = &m_switchUser,
++            .text = i18n::tr("login.switch-user"),
++            .fontSize = design::type::callout,
++            .controlHeight = kStatusItem,
++            .customPalette = ui::kit::plainButtonPalette(),
++            .paddingV = 0.0F,
++            .paddingH = design::space::m,
++            .radius = Style::capsuleRadius(kStatusItem),
++            .visible = false,
++            .onClick = [this] { later([this] { m_actions.showUsers(); }); },
++        })
++    );
++  }
++
++  void LoginView::buildMedia() {
++    m_media = addPanel(*m_content, m_look.panel, design::radius::banner);
++    m_media.node->setSize(kMediaWidth, kMediaHeight);
++    m_media.glass->setSize(kMediaWidth, kMediaHeight);
++    const auto control = [](Button** out, const char* glyph, float size, const std::function<void()>& action) {
++      return ui::button({
++          .out = out,
++          .glyph = glyph,
++          .glyphSize = size,
++          .customPalette = ui::kit::plainButtonPalette(),
++          .padding = 0.0F,
++          .radius = kMediaButton * 0.5F,
++          .width = kMediaButton,
++          .height = kMediaButton,
++          .onClick = [&action] { action(); },
++          .configure = [](Button& button) { button.setTabStop(false); },
++      });
++    };
++    m_media.node->addChild(
++        ui::row(
++            {.align = FlexAlign::Center,
++             .gap = pt(10),
++             .paddingH = kMediaInset,
++             .width = kMediaWidth,
++             .height = kMediaHeight},
++            ui::node(
++                {.width = kArtwork, .height = kArtwork},
++                ui::box({
++                    .fill = colorSpecFromRole(ColorRole::OnSurface, Style::fillControl),
++                    .radius = design::radius::row,
++                    .width = kArtwork,
++                    .height = kArtwork,
++                }),
++                ui::glyph({
++                    .out = &m_artworkGlyph,
++                    .glyph = "music",
++                    .glyphSize = pt(20),
++                    .color = ui::kit::secondaryLabel(),
++                }),
++                ui::image({
++                    .out = &m_artwork,
++                    .fit = ImageFit::Cover,
++                    .radius = design::radius::row,
++                    .width = kArtwork,
++                    .height = kArtwork,
++                })
++            ),
++            ui::column(
++                {.align = FlexAlign::Stretch,
++                 .justify = FlexJustify::Center,
++                 .gap = pt(2),
++                 .widthPolicy = FlexSizePolicy::Fill,
++                 .clipChildren = true,
++                 .flexGrow = 1.0F},
++                ui::label({
++                    .out = &m_mediaTitle,
++                    .fontSize = design::type::body,
++                    .fontWeight = FontWeight::SemiBold,
++                    .color = ui::kit::label(),
++                    .maxLines = 1,
++                }),
++                ui::label({
++                    .out = &m_mediaArtist,
++                    .fontSize = design::type::subheadline,
++                    .color = ui::kit::secondaryLabel(),
++                    .maxLines = 1,
++                })
++            ),
++            ui::row(
++                {.align = FlexAlign::Center, .gap = pt(2)},
++                control(&m_mediaPrevious, "media-prev", pt(16), m_actions.mediaPrevious),
++                control(&m_mediaPlay, "media-play", pt(20), m_actions.mediaPlayPause),
++                control(&m_mediaNext, "media-next", pt(16), m_actions.mediaNext)
++            )
++        )
++    );
++  }
++
++  void LoginView::attach(AnimationManager& animations, InputDispatcher& input) {
++    m_animations = &animations;
++    m_input = &input;
++    m_root.setAnimationManager(&animations);
++    input.setSceneRoot(&m_root);
++  }
++
++  void LoginView::setWallpaper(Renderer& renderer, const std::string& path, std::function<void()> ready) {
++    m_wallpaper->setAsyncReadyCallback(std::move(ready));
++    if (path.empty()) {
++      m_wallpaper->clear(renderer);
++    } else {
++      m_wallpaper->setSourceFile(renderer, path);
++    }
++  }
++
++  bool LoginView::wallpaperReady() const { return m_wallpaper->hasImage(); }
++
++  void LoginView::fadeInWallpaper() {
++    if (m_animations != nullptr) {
++      m_wallpaper->setOpacity(0.0F);
++      m_animations->animateTimer(
++          0.0F, 1.0F, kWallpaperFadeMs, Easing::EaseOutQuad,
++          [this](float opacity) { m_wallpaper->setOpacity(opacity); }, {}, m_wallpaper
++      );
++    }
++  }
++
++  void LoginView::setBackdrop(const Backdrop& backdrop) {
++    m_backdrop = backdrop;
++    m_plain->setFill(backdrop.solid);
++    m_clock->setBackdrop(backdrop);
++    m_shade->setBackdrop(backdrop);
++    for (GlassNode* glass : m_glass) {
++      glass->setBackdrop(backdrop);
++    }
++  }
++
++  void LoginView::setClock(TextureId mask, float width, float height) {
++    m_clock->setMask(mask);
++    m_clock->setSize(width, height);
++  }
++
++  float LoginView::clockUnit(float surfaceHeight) noexcept {
++    const float unit = pt(130) / 130.0F;
++    return unit * std::clamp(surfaceHeight / (kScreenHeight * unit), 0.6F, kLargestClock);
++  }
++
++  std::unique_ptr<Node> LoginView::avatar(const User& user, float size) {
++    auto node = ui::node({.width = size, .height = size});
++    node->setHitTestVisible(false);
++    node->addChild(
++        ui::kit::iconBadge({
++            .glyph = "person",
++            .size = size,
++            .fill = ui::kit::systemColor(design::system::gray),
++            .shape = ui::kit::BadgeShape::Disc,
++        })
++    );
++    if (!user.icon.empty() && m_renderer != nullptr) {
++      Image* picture = nullptr;
++      node->addChild(
++          ui::image({.out = &picture, .fit = ImageFit::Cover, .radius = size * 0.5F, .width = size, .height = size})
++      );
++      picture->setSourceFile(
++          *m_renderer, user.icon, {.targetSize = static_cast<int>(size), .mipmap = true, .centerSquareCrop = true}
++      );
++    }
++    return node;
++  }
++
++  void LoginView::syncStatus() {
++    m_sessionButton->setVisible(m_model.sessions.size() > 1);
++    m_layout->setVisible(!m_model.keyboardLayout.empty());
++    m_layoutName->setText(m_model.keyboardLayout);
++    m_network->setVisible(m_model.network != Network::None);
++    m_network->setGlyph(m_model.network == Network::Wired ? "ethernet" : "wifi");
++    m_battery->setVisible(m_model.batteryPercent.has_value());
++    m_batteryLevel->setVisible(m_model.batteryPercent.has_value());
++    if (m_model.batteryPercent.has_value()) {
++      m_battery->setGlyph(batteryGlyph(*m_model.batteryPercent, m_model.batteryCharging));
++      m_batteryLevel->setText(std::to_string(*m_model.batteryPercent) + "%");
++    }
++    m_powerButton->setVisible(!m_model.powerActions.empty());
++  }
++
++  void LoginView::syncUsers() {
++    if (m_listedUsers != m_model.users.size()) {
++      m_listedUsers = m_model.users.size();
++      while (!m_list->children().empty()) {
++        m_list->removeChild(m_list->children().back().get());
++      }
++      m_rows.clear();
++      for (std::size_t i = 0; i < m_model.users.size(); ++i) {
++        const User& user = m_model.users[i];
++        auto row = ui::button({
++            .contentAlign = ButtonContentAlign::Start,
++            .customPalette = ui::kit::plainButtonPalette(),
++            .minHeight = kListRow,
++            .paddingV = 0.0F,
++            .paddingH = kListInset,
++            .gap = pt(10),
++            .radius = design::radius::popover,
++            .onClick = [this, i] { later([this, i] { m_actions.selectUser(i); }); },
++        });
++        row->addChild(avatar(user, kListAvatar));
++        row->addChild(
++            ui::label({
++                .text = user.displayName,
++                .fontSize = design::type::heading,
++                .fontWeight = FontWeight::SemiBold,
++                .color = ui::kit::label(),
++                .maxWidth = kListName,
++                .maxLines = 1,
++                .configure = setOnWallpaper,
++            })
++        );
++        row->setFocusRingPlacement(FocusRingPlacement::Inside);
++        m_rows.push_back(row.get());
++        m_list->addChild(std::move(row));
++      }
++    }
++
++    const bool chosen = m_model.selectedUser.has_value() && *m_model.selectedUser < m_model.users.size();
++    m_listView->setVisible(!chosen && !m_model.users.empty());
++    m_single->setVisible(chosen);
++    if (!chosen) {
++      m_shownUser.clear();
++      return;
++    }
++    m_lastRow = *m_model.selectedUser;
++    const User& user = m_model.users[*m_model.selectedUser];
++    if (m_shownUser != user.name) {
++      m_shownUser = user.name;
++      while (!m_avatarSlot->children().empty()) {
++        m_avatarSlot->removeChild(m_avatarSlot->children().back().get());
++      }
++      m_avatarSlot->addChild(avatar(user, kAvatar));
++      m_name->setText(user.displayName);
++    }
++  }
++
++  void LoginView::showPassword() {
++    if (m_password->value() != m_model.password) {
++      m_password->setValue(m_model.password);
++    }
++  }
++
++  void LoginView::syncField() {
++    showPassword();
++    m_password->setPasswordMode(!m_model.echo);
++    m_password->setPlaceholder(m_model.placeholder);
++    m_password->setEnabled(!m_model.busy && !m_model.unavailable);
++    m_field->setVisible(!m_model.unavailable);
++    m_message->setText(m_model.message);
++    m_message->setVisible(!m_model.message.empty());
++    m_switchUser->setVisible(m_model.users.size() > 1 && !m_model.unavailable);
++    m_switchUser->setEnabled(!m_model.busy);
++
++    // One mark at the end of the field: what is going on, or what can be done.
++    const bool typed = !m_model.password.empty();
++    m_spinner->setVisible(m_model.busy);
++    if (m_model.busy && !m_spinner->spinning()) {
++      m_spinner->start();
++    } else if (!m_model.busy && m_spinner->spinning()) {
++      m_spinner->stop();
++    }
++    m_submit->setVisible(typed && !m_model.busy);
++    m_capsLock->setVisible(m_model.capsLock && !m_model.busy);
++  }
++
++  void LoginView::syncMedia(Renderer& renderer) {
++    m_media.node->setVisible(m_model.media.has_value());
++    if (!m_model.media.has_value()) {
++      return;
++    }
++    const Media& media = *m_model.media;
++    m_mediaTitle->setText(media.title);
++    m_mediaArtist->setText(media.artist);
++    m_mediaArtist->setVisible(!media.artist.empty());
++    m_mediaPlay->setGlyph(media.playing ? "media-pause" : "media-play");
++    m_mediaPrevious->setEnabled(media.canGoPrevious);
++    m_mediaNext->setEnabled(media.canGoNext);
++    if (m_artwork->sourcePath() != media.artwork) {
++      if (media.artwork.empty()) {
++        m_artwork->clear(renderer);
++      } else {
++        m_artwork->setSourceFile(
++            renderer, media.artwork,
++            {.targetSize = static_cast<int>(kArtwork), .mipmap = true, .centerSquareCrop = true}
++        );
++      }
++    }
++  }
++
++  void LoginView::syncAlert() {
++    if (m_shownAlert == m_model.confirming) {
++      if (m_shownAlert.has_value()) {
++        m_alertMessage->setText(confirmMessage(*m_shownAlert, m_model.confirmSecondsLeft));
++      }
++      return;
++    }
++    m_shownAlert = m_model.confirming;
++    const bool open = m_shownAlert.has_value();
++    m_alertCatcher->setVisible(open);
++    m_alert.node->setVisible(open);
++    if (m_alertBody != nullptr) {
++      m_alert.node->removeChild(m_alertBody);
++      m_alertBody = nullptr;
++      m_alertMessage = nullptr;
++    }
++    if (!open) {
++      focusPassword();
++      return;
++    }
++    closeMenu();
++
++    // The same alert the desktop shows, see AlertPanel.
++    const PowerAction action = *m_shownAlert;
++    const auto button = [this](std::string text, ButtonVariant variant, bool answer) {
++      return ui::kit::glassButton({
++          .text = std::move(text),
++          .variant = variant,
++          .flexGrow = 1.0F,
++          .onClick = [this, answer] { later([this, answer] { m_actions.answerPower(answer); }); },
++      });
++    };
++    auto text = ui::column(
++        {.align = FlexAlign::Stretch, .gap = pt(10), .padding = pt(8)},
++        ui::row(
++            {},
++            ui::glyph({
++                .glyph = action == PowerAction::ShutDown ? "shutdown" : "reboot",
++                .glyphSize = kAlertIcon * design::size::badgeIconShare,
++                .color = ui::kit::label(),
++                // The picture stands in the middle of its square: this puts its edge above the text's.
++                .configure = [](Glyph& glyph) { glyph.setTranslate(-pt(3.5F), 0.0F); },
++            })
++        ),
++        shell::dialog::alertText(nullptr, confirmTitle(action), FontWeight::Bold, 4, 1.0F),
++        shell::dialog::alertText(
++            &m_alertMessage, confirmMessage(action, m_model.confirmSecondsLeft), FontWeight::Normal, 8, 1.0F
++        )
++    );
++    auto body = ui::column(
++        {.out = &m_alertBody,
++         .align = FlexAlign::Stretch,
++         .gap = design::space::m,
++         .padding = kAlertPadding,
++         .width = design::size::alertWidth},
++        std::move(text),
++        ui::row(
++            {.gap = design::space::s}, button(i18n::tr("common.actions.cancel"), ButtonVariant::Default, false),
++            button(
++                i18n::tr(action == PowerAction::ShutDown ? "session.actions.shutdown" : "session.actions.reboot"),
++                ButtonVariant::Primary, true
++            )
++        )
++    );
++    m_alert.node->addChild(std::move(body));
++    if (m_input != nullptr) {
++      m_input->setFocus(nullptr);
++    }
++  }
++
++  void LoginView::update(Renderer& renderer, float width, float height) {
++    m_renderer = &renderer;
++    syncStatus();
++    syncUsers();
++    syncField();
++    syncMedia(renderer);
++    syncAlert();
++    if (m_seenRefusals != m_model.refusals) {
++      m_seenRefusals = m_model.refusals;
++      shake();
++    }
++
++    m_root.setSize(width, height);
++    m_content->setSize(width, height);
++    m_plain->setSize(width, height);
++    // One unit past every edge, where the image is smoothed into what lies behind it.
++    m_wallpaper->setPosition(-1.0F, -1.0F);
++    m_wallpaper->setSize(width + 2.0F, height + 2.0F);
++    m_wallpaper->layout(renderer);
++    m_shade->setSize(width, height);
++
++    const float unit = clockUnit(height);
++    const float dateCenter = height * kDateCenter / kScreenHeight;
++    m_clock->setPosition((width - m_clock->width()) * 0.5F, std::round(dateCenter - kClockFaceDateCenter * unit));
++
++    placeStatus(renderer, width);
++    placeUser(renderer, width, height);
++    placeMenu(renderer, width, height);
++    placeAlert(renderer, width, height);
++
++    if (m_input != nullptr && m_openMenu == Menu::None && !m_shownAlert.has_value()) {
++      const InputArea* focused = m_input->focusedArea();
++      if (focused == nullptr) {
++        focusPassword();
++      }
++    }
++  }
++
++  void LoginView::placeStatus(Renderer& renderer, float width) {
++    m_status->layout(renderer);
++    place(*m_status, width - kStatusMargin - m_status->width(), kStatusCenter - m_status->height() * 0.5F);
++  }
++
++  void LoginView::placeUser(Renderer& renderer, float width, float height) {
++    const float center = width * 0.5F;
++    const float spread = std::max(height * 13.0F / 14.0F / kScreenHeight, 0.6F);
++    float top = height;
++
++    if (m_listView->visible()) {
++      const float bottom = height - pt(kListFromBottom * spread);
++      const float highest = m_clock->y() + m_clock->height() + kListGap;
++      const float rows = std::min(static_cast<float>(m_listedUsers) * kListRow, bottom - highest);
++      float widest = 0.0F;
++      for (Button* row : m_rows) {
++        row->layout(renderer);
++        widest = std::max(widest, row->width());
++      }
++      top = bottom - rows;
++      m_listView->setSize(widest, rows);
++      m_listView->layout(renderer);
++      place(*m_listView, center - widest * 0.5F, top);
++    }
++    if (m_single->visible()) {
++      const float fieldTop = std::round(height - pt(kFieldCenterFromBottom * spread) - kFieldHeight * 0.5F);
++      m_single->setSize(width, height);
++      place(*m_field, center - kFieldWidth * 0.5F, fieldTop);
++      m_password->layout(renderer);
++      m_submit->layout(renderer);
++      m_capsLock->layout(renderer);
++      m_spinner->layout(renderer);
++      const float buttonInset = (kFieldHeight - kFieldButton) * 0.5F;
++      float end = kFieldWidth - buttonInset - kFieldButton;
++      m_submit->setPosition(end, buttonInset);
++      place(*m_spinner, end + (kFieldButton - m_spinner->width()) * 0.5F, (kFieldHeight - m_spinner->height()) * 0.5F);
++      if (m_submit->visible()) {
++        end -= pt(4) + m_capsLock->width();
++      } else {
++        end = kFieldWidth - kFieldInset + pt(2) - m_capsLock->width();
++      }
++      place(*m_capsLock, end, (kFieldHeight - m_capsLock->height()) * 0.5F);
++      // Typed text ends right before the marks, which need no inset of the text's own.
++      const float free = m_capsLock->visible()          ? end - pt(2) + kFieldInset
++          : m_submit->visible() || m_spinner->visible() ? kFieldWidth - buttonInset - kFieldButton - pt(2) + kFieldInset
++                                                        : kFieldWidth;
++      m_password->setSize(free, kFieldHeight);
++      m_password->layout(renderer);
++
++      fitLabel(*m_name, renderer);
++      const float nameTop = fieldTop - kNameToField - m_name->height();
++      m_name->setPosition(center - m_name->width() * 0.5F, std::round(nameTop));
++      top = nameTop - kAvatarToName - kAvatar;
++      m_avatarSlot->layout(renderer);
++      place(*m_avatarSlot, center - kAvatar * 0.5F, top);
++
++      float below = fieldTop + (m_field->visible() ? kFieldHeight + kFieldToMessage : 0.0F);
++      fitLabel(*m_message, renderer);
++      m_message->setPosition(center - m_message->width() * 0.5F, std::round(below));
++      // The line stays free without a message, so that the button below it never jumps.
++      below += std::max(m_message->height(), kMessageLine) + pt(2);
++      m_switchUser->layout(renderer);
++      place(*m_switchUser, center - m_switchUser->width() * 0.5F, below);
++    }
++
++    m_shade->setTextTop(top / height);
++
++    if (m_media.node->visible()) {
++      m_media.node->layout(renderer);
++      m_artworkGlyph->setPosition(
++          std::round((kArtwork - m_artworkGlyph->width()) * 0.5F),
++          std::round((kArtwork - m_artworkGlyph->height()) * 0.5F)
++      );
++      place(*m_media.node, center - kMediaWidth * 0.5F, top - kMediaToUser - kMediaHeight);
++    }
++  }
++
++  void LoginView::placeMenu(Renderer& renderer, float width, float height) {
++    const Button* button = m_openMenu == Menu::Sessions ? m_sessionButton : m_powerButton;
++    m_sessionButton->setSelected(m_openMenu == Menu::Sessions);
++    m_powerButton->setSelected(m_openMenu == Menu::Power);
++    if (m_openMenu == Menu::None) {
++      return;
++    }
++    m_menuCatcher->setSize(width, height);
++    const float menuWidth = std::ceil(std::max(ContextMenuControl::preferredWidth(renderer, m_menuEntries), pt(140)));
++    m_menuControl->setMenuWidth(menuWidth);
++    const float menuHeight = m_menuControl->preferredHeight();
++    m_menuControl->setSize(menuWidth, menuHeight);
++    m_menuControl->layout(renderer);
++    m_menu.node->setSize(menuWidth, menuHeight);
++    m_menu.glass->setSize(menuWidth, menuHeight);
++
++    float x = 0.0F;
++    float y = 0.0F;
++    Node::absolutePosition(button, x, y);
++    place(
++        *m_menu.node, std::min(x, width - pt(10) - menuWidth),
++        kStatusCenter + kStatusItem * 0.5F + design::menuBar::drop
++    );
++  }
++
++  void LoginView::placeAlert(Renderer& renderer, float width, float height) {
++    if (!m_shownAlert.has_value()) {
++      return;
++    }
++    m_alertCatcher->setSize(width, height);
++    m_alertBody->layout(renderer);
++    const float alertHeight = m_alertBody->height();
++    m_alert.node->setSize(design::size::alertWidth, alertHeight);
++    m_alert.glass->setSize(design::size::alertWidth, alertHeight);
++    place(*m_alert.node, (width - design::size::alertWidth) * 0.5F, (height - alertHeight) * 0.42F);
++  }
++
++  void LoginView::openMenu(Menu menu) {
++    if (m_openMenu == menu) {
++      closeMenu();
++      return;
++    }
++    m_openMenu = menu;
++    m_menuEntries.clear();
++    if (menu == Menu::Sessions) {
++      for (std::size_t i = 0; i < m_model.sessions.size(); ++i) {
++        m_menuEntries.push_back({
++            .id = static_cast<std::int32_t>(i),
++            .label = m_model.sessions[i],
++            .checkmark = true,
++            .toggleState = i == m_model.selectedSession ? 1 : 0,
++        });
++      }
++    } else {
++      for (std::size_t i = 0; i < m_model.powerActions.size(); ++i) {
++        const PowerAction action = m_model.powerActions[i];
++        // An ellipsis promises the question that follows.
++        m_menuEntries.push_back({
++            .id = kFirstPowerEntry + static_cast<std::int32_t>(i),
++            .label = powerLabel(action) + (needsConfirmation(action) ? "…" : ""),
++        });
++      }
++    }
++    m_menuControl->setEntries(m_menuEntries);
++    m_menuControl->setReserveToggleSpace(menu == Menu::Sessions);
++    m_menuControl->setHighlightedIndex(m_menuEntries.size());
++    m_menuCatcher->setVisible(true);
++    m_menu.node->setVisible(true);
++    m_content->markLayoutDirty();
++  }
++
++  void LoginView::closeMenu() {
++    if (m_openMenu == Menu::None) {
++      return;
++    }
++    m_openMenu = Menu::None;
++    m_menuCatcher->setVisible(false);
++    m_menu.node->setVisible(false);
++    m_content->markLayoutDirty();
++    focusPassword();
++  }
++
++  void LoginView::activate(const ContextMenuControlEntry& entry) {
++    closeMenu();
++    if (entry.id >= kFirstPowerEntry) {
++      const auto index = static_cast<std::size_t>(entry.id - kFirstPowerEntry);
++      if (index < m_model.powerActions.size()) {
++        m_actions.requestPower(m_model.powerActions[index]);
++      }
++    } else {
++      m_actions.selectSession(static_cast<std::size_t>(entry.id));
++    }
++  }
++
++  bool LoginView::handleKey(std::uint32_t sym, std::uint32_t utf32, std::uint32_t modifiers) {
++    const bool enter = sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter;
++    if (m_shownAlert.has_value()) {
++      if (sym == XKB_KEY_Escape) {
++        m_actions.answerPower(false);
++        return true;
++      }
++      // With a button in focus, Return and Space press that one.
++      if (enter && m_input != nullptr && m_input->focusedArea() == nullptr) {
++        m_actions.answerPower(true);
++        return true;
++      }
++      if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
++        m_input->cycleTabFocusInSubtree(m_alert.node, sym == XKB_KEY_ISO_Left_Tab || (modifiers & KeyMod::Shift) != 0);
++        return true;
++      }
++      return m_input == nullptr || m_input->focusedArea() == nullptr;
++    }
++    if (m_openMenu != Menu::None) {
++      if (sym == XKB_KEY_Escape) {
++        closeMenu();
++        return true;
++      }
++      (void)m_menuControl->handleKey(sym, utf32, modifiers);
++      return true;
++    }
++    if (sym == XKB_KEY_Escape) {
++      if (!m_model.password.empty()) {
++        m_actions.passwordChanged({});
++      } else if (m_model.users.size() > 1 && m_model.selectedUser.has_value() && !m_model.busy) {
++        m_actions.showUsers();
++      }
++      return true;
++    }
++    if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
++      m_input->cycleTabFocus(sym == XKB_KEY_ISO_Left_Tab || (modifiers & KeyMod::Shift) != 0);
++      return true;
++    }
++    if (m_listView->visible() && (sym == XKB_KEY_Up || sym == XKB_KEY_Down)) {
++      focusRow(sym == XKB_KEY_Down);
++      return true;
++    }
++    // Typing goes to the password whatever has the focus.
++    if (m_single->visible()
++        && m_field->visible()
++        && m_password->enabled()
++        && utf32 > 0x20
++        && utf32 != 0x7f
++        && m_input->focusedArea() != m_password->inputArea()) {
++      focusPassword();
++    }
++    return false;
++  }
++
++  // The arrows start at the user who was shown last, and stop at the ends.
++  void LoginView::focusRow(bool down) {
++    if (m_rows.empty() || m_input == nullptr) {
++      return;
++    }
++    const auto focused =
++        std::ranges::find_if(m_rows, [this](const Button* row) { return row->inputArea() == m_input->focusedArea(); });
++    std::size_t index = std::min(m_lastRow, m_rows.size() - 1);
++    if (focused != m_rows.end()) {
++      index = static_cast<std::size_t>(focused - m_rows.begin());
++      if (down && index + 1 < m_rows.size()) {
++        ++index;
++      } else if (!down && index > 0) {
++        --index;
++      }
++    }
++    m_input->setFocus(m_rows[index]->inputArea());
++    m_listView->requestScrollIntoView(m_rows[index]);
++    m_content->markLayoutDirty();
++  }
++
++  void LoginView::focusPassword() {
++    if (m_input == nullptr) {
++      return;
++    }
++    const bool ready = m_single->visible() && m_field->visible() && m_password->enabled();
++    m_input->setFocus(ready ? m_password->inputArea() : nullptr);
++  }
++
++  // A click can be followed at once by the end of its display, and with it of this view.
++  void LoginView::later(std::function<void()> action) {
++    DeferredCall::callLater([alive = std::weak_ptr(m_alive), action = std::move(action)] {
++      if (!alive.expired()) {
++        action();
++      }
++    });
++  }
++
++  void LoginView::shake() {
++    if (m_animations == nullptr) {
++      return;
++    }
++    m_animations->animateTimer(
++        0.0F, 1.0F, kShakeMs, Easing::Linear,
++        [this](float t) {
++          m_field->setTranslate(kShakeReach * std::sin(t * 6.0F * std::numbers::pi_v<float>) * (1.0F - t), 0.0F);
++        },
++        [this] { m_field->setTranslate(0.0F, 0.0F); }, m_field
++    );
++  }
++
++  void LoginView::leave(std::function<void()> done) {
++    if (m_animations == nullptr) {
++      done();
++      return;
++    }
++    m_animations->animateTimer(
++        1.0F, 0.0F, kLeaveMs, Easing::EaseOutQuad, [this](float opacity) { m_content->setOpacity(opacity); },
++        std::move(done), m_content
++    );
++  }
++
++} // namespace login
+diff --git a/src/login/login_view.h b/src/login/login_view.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..783168fd146623dbd8e567b59cf9198d6538bf42
+--- /dev/null
++++ b/src/login/login_view.h
+@@ -0,0 +1,176 @@
++#pragma once
++
++#include "login/login_glass.h"
++#include "login/login_model.h"
++#include "render/scene/node.h"
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <string>
++#include <vector>
++
++class AnimationManager;
++class Button;
++class Box;
++class ContextMenuControl;
++class Flex;
++class Glyph;
++class Image;
++class Input;
++class InputArea;
++class InputDispatcher;
++class Label;
++class Renderer;
++class ScrollView;
++class Spinner;
++struct ContextMenuControlEntry;
++
++namespace login {
++
++  // What a view asks for. The controller changes the model and refreshes every view.
++  struct ViewActions {
++    std::function<void(const std::string&)> passwordChanged;
++    std::function<void()> submit;
++    std::function<void(std::size_t)> selectUser;
++    std::function<void()> showUsers;
++    std::function<void(std::size_t)> selectSession;
++    std::function<void(PowerAction)> requestPower;
++    std::function<void(bool)> answerPower;
++    std::function<void()> mediaPrevious;
++    std::function<void()> mediaPlayPause;
++    std::function<void()> mediaNext;
++  };
++
++  // One output's picture of the model, laid out as macOS 27 lays out its login window:
++  // date and clock at the top, the user near the bottom, status items in the corner.
++  class LoginView {
++  public:
++    LoginView(const Model& model, const Look& look, const ViewActions& actions);
++    ~LoginView();
++
++    LoginView(const LoginView&) = delete;
++    LoginView& operator=(const LoginView&) = delete;
++
++    Node& root() noexcept { return m_root; }
++    void attach(AnimationManager& animations, InputDispatcher& input);
++
++    // `ready` runs when an image that is still being decoded has arrived.
++    void setWallpaper(Renderer& renderer, const std::string& path, std::function<void()> ready);
++    [[nodiscard]] bool wallpaperReady() const;
++    // For a picture that came after the window was shown without it.
++    void fadeInWallpaper();
++    void setBackdrop(const Backdrop& backdrop);
++    void setClock(TextureId mask, float width, float height);
++    // Height of the clock's points on a surface this tall, in logical units.
++    [[nodiscard]] static float clockUnit(float surfaceHeight) noexcept;
++
++    // Brings controls in line with the model, then places them.
++    void update(Renderer& renderer, float width, float height);
++    // True when the view used the key; the caller passes others to the focused control.
++    bool handleKey(std::uint32_t sym, std::uint32_t utf32, std::uint32_t modifiers);
++    void focusPassword();
++    // Puts the typed password of the model into the field, without waiting for a frame.
++    void showPassword();
++    // Fades everything but the wallpaper, as the session comes in.
++    void leave(std::function<void()> done);
++
++  private:
++    enum class Menu : std::uint8_t { None, Sessions, Power };
++
++    struct Panel {
++      Node* node = nullptr;
++      GlassNode* glass = nullptr;
++    };
++
++    void buildStatus();
++    void buildUser();
++    void buildMedia();
++    Panel addPanel(Node& parent, const GlassMaterial& material, float radius);
++    Button* addStatusButton(const std::string& glyph, std::function<void()> onClick);
++    void syncStatus();
++    void syncUsers();
++    void syncField();
++    void syncMedia(Renderer& renderer);
++    void syncAlert();
++    void placeStatus(Renderer& renderer, float width);
++    void placeUser(Renderer& renderer, float width, float height);
++    void placeMenu(Renderer& renderer, float width, float height);
++    void placeAlert(Renderer& renderer, float width, float height);
++    void openMenu(Menu menu);
++    void closeMenu();
++    void activate(const ContextMenuControlEntry& entry);
++    void shake();
++    void focusRow(bool down);
++    void later(std::function<void()> action);
++    [[nodiscard]] std::unique_ptr<Node> avatar(const User& user, float size);
++
++    const Model& m_model;
++    const Look& m_look;
++    const ViewActions& m_actions;
++    AnimationManager* m_animations = nullptr;
++    InputDispatcher* m_input = nullptr;
++    Renderer* m_renderer = nullptr;
++    Backdrop m_backdrop;
++
++    Node m_root;
++    Box* m_plain = nullptr;
++    Image* m_wallpaper = nullptr;
++    ShadeNode* m_shade = nullptr;
++    Node* m_content = nullptr;
++    GlassTextNode* m_clock = nullptr;
++
++    Flex* m_status = nullptr;
++    Button* m_sessionButton = nullptr;
++    Flex* m_layout = nullptr;
++    Label* m_layoutName = nullptr;
++    Glyph* m_network = nullptr;
++    Glyph* m_battery = nullptr;
++    Label* m_batteryLevel = nullptr;
++    Button* m_powerButton = nullptr;
++
++    Node* m_single = nullptr;
++    Node* m_avatarSlot = nullptr;
++    Label* m_name = nullptr;
++    Node* m_field = nullptr;
++    GlassNode* m_fieldGlass = nullptr;
++    Input* m_password = nullptr;
++    Glyph* m_capsLock = nullptr;
++    Button* m_submit = nullptr;
++    Spinner* m_spinner = nullptr;
++    Label* m_message = nullptr;
++    Button* m_switchUser = nullptr;
++    ScrollView* m_listView = nullptr;
++    Flex* m_list = nullptr;
++    std::vector<Button*> m_rows;
++    std::size_t m_lastRow = 0;
++    std::string m_shownUser;
++    std::size_t m_listedUsers = 0;
++    std::uint32_t m_seenRefusals = 0;
++
++    Panel m_media;
++    Image* m_artwork = nullptr;
++    Glyph* m_artworkGlyph = nullptr;
++    Label* m_mediaTitle = nullptr;
++    Label* m_mediaArtist = nullptr;
++    Button* m_mediaPrevious = nullptr;
++    Button* m_mediaPlay = nullptr;
++    Button* m_mediaNext = nullptr;
++
++    InputArea* m_menuCatcher = nullptr;
++    Panel m_menu;
++    ContextMenuControl* m_menuControl = nullptr;
++    Menu m_openMenu = Menu::None;
++    std::vector<ContextMenuControlEntry> m_menuEntries;
++
++    InputArea* m_alertCatcher = nullptr;
++    Panel m_alert;
++    Flex* m_alertBody = nullptr;
++    Label* m_alertMessage = nullptr;
++    std::optional<PowerAction> m_shownAlert;
++
++    std::vector<GlassNode*> m_glass;
++    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
++  };
++
++} // namespace login
+diff --git a/src/login/main.cpp b/src/login/main.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..14cd319f2cd44333e468ed2c1a145a953a347c1c
+--- /dev/null
++++ b/src/login/main.cpp
+@@ -0,0 +1,72 @@
++#include "app/shell_library.h"
++#include "i18n/i18n.h"
++#include "login/greeter_app.h"
++#include "login/lock_app.h"
++#include "login/login_config.h"
++
++#include <clocale>
++#include <cstdio>
++#include <exception>
++#include <memory>
++#include <print>
++#include <string>
++#include <string_view>
++#include <sys/prctl.h>
++#include <sys/resource.h>
++#include <unistd.h>
++
++namespace {
++
++  constexpr std::string_view kUsage = "usage: noctalia-login lock|greeter [--config FILE]";
++
++  // A core dump or a debugger would show what was typed.
++  void protectMemory() {
++    const rlimit none{.rlim_cur = 0, .rlim_max = 0};
++    (void)setrlimit(RLIMIT_CORE, &none);
++    (void)prctl(PR_SET_DUMPABLE, 0);
++  }
++
++} // namespace
++
++int main(int argc, char** argv) {
++  std::string_view mode;
++  std::string config;
++  for (int i = 1; i < argc; ++i) {
++    const std::string_view argument = argv[i];
++    if (argument == "--config" && i + 1 < argc) {
++      config = argv[++i];
++    } else if (mode.empty() && (argument == "lock" || argument == "greeter")) {
++      mode = argument;
++    } else {
++      std::println(stderr, "{}", kUsage);
++      return 2;
++    }
++  }
++  if (mode.empty()) {
++    std::println(stderr, "{}", kUsage);
++    return 2;
++  }
++
++  protectMemory();
++  configureSharedLibrary();
++  std::setlocale(LC_ALL, "");
++  std::setlocale(LC_NUMERIC, "C");
++  i18n::Service::instance().init({});
++
++  int status = 1;
++  try {
++    std::unique_ptr<login::App> app;
++    if (mode == "lock") {
++      app = std::make_unique<login::LockApp>(login::loadConfig(config));
++    } else {
++      app = std::make_unique<login::GreeterApp>(login::loadConfig(config));
++    }
++    status = app->run();
++    std::fflush(nullptr);
++    // A password check may still run in its thread, which outlives nothing it uses this way.
++    _exit(status);
++  } catch (const std::exception& error) {
++    std::println(stderr, "noctalia-login: {}", error.what());
++  }
++  _exit(status);
++}

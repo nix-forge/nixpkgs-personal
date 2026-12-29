@@ -1,0 +1,981 @@
+diff --git a/lib/render/render_context.cpp b/lib/render/render_context.cpp
+index 8965f564c67f2dcfc5f2c1a3beb302509ad67d4f..c187be8f26052b3888fd4c3ccf58e4f7cbf669e7 100644
+--- a/lib/render/render_context.cpp
++++ b/lib/render/render_context.cpp
+@@ -347,7 +347,10 @@ void RenderContext::renderNode(
+   }
+ 
+   if (hasClip) {
+-    m_backend->setScissor(scissorForClip(sw, sh, bw, bh, clipLeft, clipTop, clipRight, clipBottom));
++    const float outset = node->clipOutset();
++    m_backend->setScissor(
++        scissorForClip(sw, sh, bw, bh, clipLeft - outset, clipTop - outset, clipRight + outset, clipBottom + outset)
++    );
+   } else {
+     m_backend->disableScissor();
+   }
+@@ -430,13 +433,15 @@ void RenderContext::renderNode(
+         shadowColor.a *= effectiveOpacity;
+         const Mat3 shadowTransform = worldTransform * Mat3::translation(icon->shadowOffsetX(), icon->shadowOffsetY());
+         m_glyphRenderer.drawGlyph(
+-            renderScale, sw, sh, 0.0F, 0.0F, icon->codepoint(), icon->fontSize(), shadowColor, shadowTransform
++            renderScale, sw, sh, 0.0F, 0.0F, icon->codepoint(), icon->fontSize(), shadowColor, shadowTransform,
++            icon->snapToPixel()
+         );
+       }
+       auto color = icon->color();
+       color.a *= effectiveOpacity;
+       m_glyphRenderer.drawGlyph(
+-          renderScale, sw, sh, 0.0F, 0.0F, icon->codepoint(), icon->fontSize(), color, worldTransform
++          renderScale, sw, sh, 0.0F, 0.0F, icon->codepoint(), icon->fontSize(), color, worldTransform,
++          icon->snapToPixel()
+       );
+     }
+     break;
+diff --git a/lib/render/scene/glyph_node.h b/lib/render/scene/glyph_node.h
+index 5c4ab38833a60869a5e0e1b67b9e29408c1c0416..62b8644a945f0ddf7c30d3031d9ed21c67e1da5b 100644
+--- a/lib/render/scene/glyph_node.h
++++ b/lib/render/scene/glyph_node.h
+@@ -10,6 +10,14 @@ public:
+   char32_t codepoint() const noexcept { return m_codepoint; }
+   float fontSize() const noexcept { return m_fontSize; }
+   const Color& color() const noexcept { return m_color; }
++  bool snapToPixel() const noexcept { return m_snapToPixel; }
++
++  void setSnapToPixel(bool snap) {
++    if (m_snapToPixel != snap) {
++      m_snapToPixel = snap;
++      markPaintDirty();
++    }
++  }
+ 
+   void setCodepoint(char32_t codepoint) {
+     if (m_codepoint == codepoint) {
+@@ -60,6 +68,7 @@ private:
+   char32_t m_codepoint = 0;
+   float m_fontSize = 16.0F;
+   Color m_color;
++  bool m_snapToPixel = true;
+   bool m_hasShadow = false;
+   Color m_shadowColor;
+   float m_shadowOffsetX = 0.0F;
+diff --git a/lib/render/text/cairo_glyph_renderer.cpp b/lib/render/text/cairo_glyph_renderer.cpp
+index 2fffb8765c4abb47f35a0246231c44a768324955..c408cc2ec9785dbc061517231d1561bc5905b42f 100644
+--- a/lib/render/text/cairo_glyph_renderer.cpp
++++ b/lib/render/text/cairo_glyph_renderer.cpp
+@@ -309,18 +309,21 @@ CairoGlyphRenderer::lookupOrRasterize(float contentScale, char32_t codepoint, fl
+ 
+ void CairoGlyphRenderer::drawGlyph(
+     float contentScale, float surfaceWidth, float surfaceHeight, float x, float baselineY, char32_t codepoint,
+-    float fontSize, const Color& color, const Mat3& transform
++    float fontSize, const Color& color, const Mat3& transform, bool snapToPixel
+ ) {
+   if (m_face == nullptr || m_backend == nullptr || codepoint == 0) {
+     return;
+   }
+ 
+-  CacheEntry* entry = lookupOrRasterize(contentScale, codepoint, fontSize);
++  // Centered icons can land between buffer pixels. Sample a denser glyph mask
++  // there so the fractional translation preserves both position and stroke weight.
++  const float rasterScale = snapToPixel ? contentScale : contentScale * 2.0F;
++  CacheEntry* entry = lookupOrRasterize(rasterScale, codepoint, fontSize);
+   if (entry == nullptr || entry->texture.id == 0) {
+     return;
+   }
+ 
+-  const float invScale = 1.0F / contentScale;
++  const float invScale = 1.0F / rasterScale;
+   const float quadW = static_cast<float>(entry->pixelWidth) * invScale;
+   const float quadH = static_cast<float>(entry->pixelHeight) * invScale;
+   const float baselineXLocal = entry->baselineXPx * invScale;
+@@ -333,7 +336,7 @@ void CairoGlyphRenderer::drawGlyph(
+   // samples land on texel centers without the 1px texture pad biasing icon alignment.
+   // Skip when the transform has rotation, skew, or scale: snapping then introduces
+   // whole-pixel jumps per frame and makes animations look jittery.
+-  if (isUnitAxisAligned(world)) {
++  if (snapToPixel && isUnitAxisAligned(world)) {
+     world.m[6] = snapToBufferPixel(world.m[6], contentScale);
+     world.m[7] = snapToBufferPixel(world.m[7], contentScale);
+   }
+diff --git a/lib/render/text/cairo_glyph_renderer.h b/lib/render/text/cairo_glyph_renderer.h
+index 1ae402f566438ee4ca1117e88daf3da7ff966c3a..4ae675b6fa2cc9a54fa101d632f0be3685896212 100644
+--- a/lib/render/text/cairo_glyph_renderer.h
++++ b/lib/render/text/cairo_glyph_renderer.h
+@@ -52,7 +52,7 @@ public:
+ 
+   void drawGlyph(
+       float contentScale, float surfaceWidth, float surfaceHeight, float x, float baselineY, char32_t codepoint,
+-      float fontSize, const Color& color, const Mat3& transform
++      float fontSize, const Color& color, const Mat3& transform, bool snapToPixel
+   );
+ 
+ private:
+diff --git a/lib/render/text/glyph_registry.cpp b/lib/render/text/glyph_registry.cpp
+index 0033659a74abe9ed66ca08cc21a4ec0aeb76227e..135aaf995d9d972a34bacf0fcd8a832cf75e9769 100644
+--- a/lib/render/text/glyph_registry.cpp
++++ b/lib/render/text/glyph_registry.cpp
+@@ -28,13 +28,13 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+     {"add", "plus"},
+     {"more-vertical", "dots-vertical"},
+     {"person", "user"},
+-    {"info", "file-description"},
++    {"info", "info-circle"},
+     {"unpin", "pinned-off"},
+     {"image", "photo"},
+-    {"capslock", "keyboard"},
+-    {"numlock", "keyboard"},
+-    {"scrolllock", "keyboard"},
+-    {"plugin", "plug-connected"},
++    {"capslock", "arrow-big-up-line"},
++    {"numlock", "square-number-9"},
++    {"scrolllock", "arrows-sort"},
++    {"plugin", "puzzle"},
+     {"official-plugin", "shield-filled"},
+     {"package", "box"},
+ 
+@@ -47,18 +47,19 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+     // Media
+     {"media-pause", "player-pause-filled"},
+     {"media-play", "player-play-filled"},
+-    {"media-prev", "player-skip-back-filled"},
+-    {"media-next", "player-skip-forward-filled"},
++    {"media-prev", "player-track-prev-filled"},
++    {"media-next", "player-track-next-filled"},
+     {"shuffle", "arrows-shuffle"},
+     {"stop", "player-stop-filled"},
+     {"microphone-mute", "microphone-off"},
+ 
+     // Volume
+     {"volume-high", "volume"},
++    {"volume-medium", "speaker"},
+     {"volume-low", "volume-2"},
+     {"volume-mute", "volume-off"},
+-    {"volume-x", "volume-3"},
+-    {"volume-zero", "volume-3"},
++    {"volume-x", "volume-off"},
++    {"volume-zero", "speaker-none"},
+ 
+     // Network speed
+     {"download-speed", "download"},
+@@ -80,22 +81,24 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+     {"shutdown", "power"},
+     {"reboot", "refresh"},
+     {"reboot-uefi", "device-desktop-cog"},
+-    {"suspend", "player-pause"},
++    {"suspend", "moon"},
+     {"hibernate", "zzz"},
+ 
++    {"do-not-disturb", "moon"},
++
+     // Night light / dark mode
+-    {"nightlight-on", "moon"},
+-    {"nightlight-off", "moon-off"},
+-    {"nightlight-forced", "moon-stars"},
+-    {"theme-mode", "contrast-filled"},
++    {"nightlight-on", "night-shift"},
++    {"nightlight-off", "night-shift-off"},
++    {"nightlight-forced", "night-shift-filled"},
++    {"theme-mode", "contrast"},
+ 
+     // Caffeine (idle inhibitor)
+     {"caffeine-on", "mug-filled"},
+     {"caffeine-off", "mug"},
+ 
+     // Brightness / Display
+-    {"brightness-low", "brightness-down-filled"},
+-    {"brightness-high", "brightness-up-filled"},
++    {"brightness-low", "sun-low"},
++    {"brightness-high", "sun-high"},
+ 
+     // Wallpaper / color
+     {"wallpaper-selector", "library-photo"},
+@@ -112,7 +115,7 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+     {"bluetooth-device-earbuds", "device-airpods"},
+     {"bluetooth-device-headphones", "headphones"},
+     {"bluetooth-device-mouse", "mouse-2"},
+-    {"bluetooth-device-keyboard", "bluetooth"},
++    {"bluetooth-device-keyboard", "keyboard"},
+     {"bluetooth-device-phone", "device-mobile"},
+     {"bluetooth-device-watch", "device-watch"},
+     {"bluetooth-device-speaker", "device-speaker"},
+@@ -160,7 +163,7 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+     return static_cast<char32_t>(codepoint);
+   }
+ 
+-  // Calls `add(name, codepoint, category)` for every valid entry of tabler.json.
++  // Calls `add(name, codepoint, category, backdrop)` for every valid entry of tabler.json.
+   template <class Add> void readTablerCatalog(Add&& add) {
+     const std::filesystem::path path = paths::libraryAssetPath("fonts/tabler.json");
+     std::ifstream file(path);
+@@ -190,7 +193,11 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+           continue;
+         }
+         if (auto parsed = parseCodepointLiteral(codepointIt->get_ref<const std::string&>())) {
+-          add(name, *parsed, categoryIt->get_ref<const std::string&>());
++          std::optional<char32_t> backdrop;
++          if (const auto it = value.find("backdrop"); it != value.end() && it->is_string()) {
++            backdrop = parseCodepointLiteral(it->get_ref<const std::string&>());
++          }
++          add(name, *parsed, categoryIt->get_ref<const std::string&>(), backdrop);
+           ++count;
+         }
+       }
+@@ -204,7 +211,10 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+   const std::unordered_map<std::string, GlyphRegistry::TablerGlyphMetadata>& tablerMetadata() {
+     static const std::unordered_map<std::string, GlyphRegistry::TablerGlyphMetadata> icons = [] {
+       std::unordered_map<std::string, GlyphRegistry::TablerGlyphMetadata> metadata;
+-      readTablerCatalog([&metadata](const std::string& name, char32_t codepoint, const std::string& category) {
++      readTablerCatalog([&metadata](
++                            const std::string& name, char32_t codepoint, const std::string& category,
++                            std::optional<char32_t> /*backdrop*/
++                        ) {
+         metadata.emplace(name, GlyphRegistry::TablerGlyphMetadata{.codepoint = codepoint, .category = category});
+       });
+       return metadata;
+@@ -212,17 +222,31 @@ const std::unordered_map<std::string, std::string_view> kAliases = {
+     return icons;
+   }
+ 
+-  const std::unordered_map<std::string, char32_t>& tablerIcons() {
+-    static const std::unordered_map<std::string, char32_t> icons = [] {
+-      std::unordered_map<std::string, char32_t> flat;
+-      readTablerCatalog([&flat](const std::string& name, char32_t codepoint, const std::string& /*category*/) {
+-        flat.emplace(name, codepoint);
++  struct IconIndex {
++    std::unordered_map<std::string, char32_t> byName;
++    // Lower level of an indicator -> the full one shown dimmed behind it.
++    std::unordered_map<char32_t, char32_t> backdrops;
++  };
++
++  const IconIndex& iconIndex() {
++    static const IconIndex index = [] {
++      IconIndex built;
++      readTablerCatalog([&built](
++                            const std::string& name, char32_t codepoint, const std::string& /*category*/,
++                            std::optional<char32_t> backdrop
++                        ) {
++        built.byName.emplace(name, codepoint);
++        if (backdrop.has_value()) {
++          built.backdrops.emplace(codepoint, *backdrop);
++        }
+       });
+-      return flat;
++      return built;
+     }();
+-    return icons;
++    return index;
+   }
+ 
++  const std::unordered_map<std::string, char32_t>& tablerIcons() { return iconIndex().byName; }
++
+ } // namespace
+ 
+ bool GlyphRegistry::contains(std::string_view name) {
+@@ -264,6 +288,20 @@ char32_t GlyphRegistry::lookup(std::string_view name) {
+   return kMissingGlyph;
+ }
+ 
++char32_t GlyphRegistry::lookupFilled(std::string_view name) {
++  const auto alias = kAliases.find(std::string{name});
++  const std::string filled = std::string(alias != kAliases.end() ? alias->second : name) + "-filled";
++  const auto& tabler = tablerIcons();
++  const auto it = tabler.find(filled);
++  return it != tabler.end() ? it->second : lookup(name);
++}
++
++char32_t GlyphRegistry::backdrop(char32_t codepoint) {
++  const auto& backdrops = iconIndex().backdrops;
++  const auto it = backdrops.find(codepoint);
++  return it != backdrops.end() ? it->second : 0;
++}
++
+ const std::unordered_map<std::string, GlyphRegistry::TablerGlyphMetadata>& GlyphRegistry::tablerGlyphMetadata() {
+   return ::tablerMetadata();
+ }
+diff --git a/lib/render/text/glyph_registry.h b/lib/render/text/glyph_registry.h
+index ac9e5d0254d95a9cf05f7a91000ae1d9d41850df..a2eb13adf916e70d11cdb03161c148efedbc27b2 100644
+--- a/lib/render/text/glyph_registry.h
++++ b/lib/render/text/glyph_registry.h
+@@ -18,6 +18,10 @@ namespace GlyphRegistry {
+ 
+   bool contains(std::string_view name);
+   char32_t lookup(std::string_view name);
++  // The solid variant, for icons on a coloured badge; the plain icon where there is none.
++  char32_t lookupFilled(std::string_view name);
++  // The full-strength icon to show dimmed behind a lower level (Wi-Fi, cellular), or 0.
++  char32_t backdrop(char32_t codepoint);
+ 
+   // Full Tabler icon catalog with categories, loaded on first call; name lookups do not need it.
+   const std::unordered_map<std::string, TablerGlyphMetadata>& tablerGlyphMetadata();
+diff --git a/lib/ui/controls/glyph.cpp b/lib/ui/controls/glyph.cpp
+index 32e85b0a61b69db11f7e66f47546a5572c8238ef..32e1d4ddc06c0bdb865672f3dcaf2c2793fac722 100644
+--- a/lib/ui/controls/glyph.cpp
++++ b/lib/ui/controls/glyph.cpp
+@@ -3,12 +3,20 @@
+ #include "render/core/renderer.h"
+ #include "render/scene/glyph_node.h"
+ #include "render/text/glyph_registry.h"
++#include "ui/design.h"
+ #include "ui/palette.h"
+ #include "ui/style.h"
+ 
+ #include <cmath>
+ #include <memory>
+ 
++namespace {
++
++  // Height of an icon's centre above the baseline, as a share of the icon size.
++  constexpr float kIconMiddle = 0.4F;
++
++} // namespace
++
+ Glyph::Glyph() {
+   auto glyph = std::make_unique<GlyphNode>();
+   m_glyphNode = static_cast<GlyphNode*>(addChild(std::move(glyph)));
+@@ -19,13 +27,19 @@ Glyph::Glyph() {
+ }
+ 
+ bool Glyph::setGlyph(std::string_view name) {
+-  char32_t cp = GlyphRegistry::lookup(name);
+-  if (cp == 0 || cp == m_glyphNode->codepoint()) {
+-    return false;
++  m_name = name;
++  const char32_t cp = m_filled ? GlyphRegistry::lookupFilled(name) : GlyphRegistry::lookup(name);
++  return cp != 0 && setCodepoint(cp);
++}
++
++void Glyph::setFilled(bool filled) {
++  if (filled == m_filled) {
++    return;
++  }
++  m_filled = filled;
++  if (!m_name.empty()) {
++    setGlyph(std::string(m_name));
+   }
+-  m_glyphNode->setCodepoint(cp);
+-  m_measureCached = false;
+-  return true;
+ }
+ 
+ bool Glyph::setCodepoint(char32_t codepoint) {
+@@ -33,19 +47,51 @@ bool Glyph::setCodepoint(char32_t codepoint) {
+     return false;
+   }
+   m_glyphNode->setCodepoint(codepoint);
++  syncBackdrop();
+   m_measureCached = false;
+   return true;
+ }
+ 
++void Glyph::syncBackdrop() {
++  const char32_t backdrop = GlyphRegistry::backdrop(m_glyphNode->codepoint());
++  if (m_backdropNode == nullptr) {
++    if (backdrop == 0) {
++      return;
++    }
++    auto node = std::make_unique<GlyphNode>();
++    m_backdropNode = static_cast<GlyphNode*>(addChild(std::move(node)));
++    m_backdropNode->setFontSize(m_glyphNode->fontSize());
++    m_backdropNode->setSnapToPixel(m_glyphNode->snapToPixel());
++  }
++  m_backdropNode->setCodepoint(backdrop);
++  m_backdropNode->setVisible(backdrop != 0);
++  applyPalette();
++}
++
+ void Glyph::setGlyphSize(float size) {
+   if (size == m_logicalFontSize) {
+     return;
+   }
+   m_logicalFontSize = size;
+   m_glyphNode->setFontSize(size);
++  if (m_backdropNode != nullptr) {
++    m_backdropNode->setFontSize(size);
++  }
+   m_measureCached = false;
+ }
+ 
++void Glyph::setCentersInk(bool centersInk) {
++  m_centersInk = centersInk;
++  m_measureCached = false;
++}
++
++void Glyph::setSnapToPixel(bool snap) {
++  m_glyphNode->setSnapToPixel(snap);
++  if (m_backdropNode != nullptr) {
++    m_backdropNode->setSnapToPixel(snap);
++  }
++}
++
+ void Glyph::setColor(const ColorSpec& color) {
+   m_color = color;
+   applyPalette();
+@@ -70,9 +116,15 @@ void Glyph::clearShadow() {
+ }
+ 
+ void Glyph::applyPalette() {
+-  m_glyphNode->setColor(resolveColorSpec(m_color));
++  const Color color = resolveColorSpec(m_color, onGlass());
++  m_glyphNode->setColor(color);
++  if (m_backdropNode != nullptr) {
++    Color dimmed = color;
++    dimmed.a *= design::tone::iconBackdrop;
++    m_backdropNode->setColor(dimmed);
++  }
+   if (m_shadowColor.has_value()) {
+-    m_glyphNode->setShadow(resolveColorSpec(*m_shadowColor), m_shadowOffsetX, m_shadowOffsetY);
++    m_glyphNode->setShadow(resolveColorSpec(*m_shadowColor, onGlass()), m_shadowOffsetX, m_shadowOffsetY);
+   }
+ }
+ 
+@@ -126,18 +178,20 @@ LayoutSize Glyph::measureWithConstraints(Renderer& renderer, const LayoutConstra
+   }
+   auto metrics = renderer.measureGlyph(m_glyphNode->codepoint(), m_glyphNode->fontSize());
+ 
+-  // Tabler icons are designed on a square viewport. Keep layout stable by
+-  // exposing that square instead of each icon's ink box; only the internal
+-  // glyph origin uses measured ink extents for centering.
++  // Icons are drawn on a square viewport. Expose that square and centre it, not
++  // each icon's ink: the artwork is already balanced in its square, and variants
++  // of one icon (levels, off states) then keep their place.
+   const float boxSize = std::round(m_logicalFontSize);
+   const float finalWidth = constraints.hasExactWidth() ? constraints.maxWidth : boxSize;
+   const float finalHeight = constraints.hasExactHeight() ? constraints.maxHeight : boxSize;
+   Node::setSize(std::round(finalWidth), std::round(finalHeight));
+ 
+-  const float glyphCenterX = (metrics.left + metrics.right) * 0.5F;
+-  const float glyphInkCenter = (metrics.top + metrics.bottom) * 0.5F; // relative to baseline
+-  m_baselineOffset = height() * 0.5F - glyphInkCenter;
+-  m_glyphNode->setPosition(width() * 0.5F - glyphCenterX, m_baselineOffset);
++  m_baselineOffset = height() * 0.5F + kIconMiddle * m_glyphNode->fontSize();
++  const float originX = (width() - (m_centersInk ? metrics.left + metrics.right : metrics.width)) * 0.5F;
++  m_glyphNode->setPosition(originX, m_baselineOffset);
++  if (m_backdropNode != nullptr) {
++    m_backdropNode->setPosition(originX, m_baselineOffset);
++  }
+ 
+   m_cachedCodepoint = m_glyphNode->codepoint();
+   m_cachedFontSize = m_glyphNode->fontSize();
+diff --git a/lib/ui/controls/glyph.h b/lib/ui/controls/glyph.h
+index 87ab8e608a62aae2accc3c36014c190cba167649..339d0acf8e75205af6100009dbfeda22d74a509e 100644
+--- a/lib/ui/controls/glyph.h
++++ b/lib/ui/controls/glyph.h
+@@ -5,6 +5,7 @@
+ #include "ui/palette.h"
+ 
+ #include <optional>
++#include <string>
+ #include <string_view>
+ 
+ class GlyphNode;
+@@ -15,8 +16,13 @@ public:
+   Glyph();
+ 
+   bool setGlyph(std::string_view name);
++  // Shows the solid variant of the named icon, as on a coloured badge.
++  void setFilled(bool filled);
+   bool setCodepoint(char32_t codepoint);
+   void setGlyphSize(float size);
++  void setSnapToPixel(bool snap);
++  // Centres the drawn shape in the box, not the square it is designed in.
++  void setCentersInk(bool centersInk);
+   void setColor(const ColorSpec& color);
+   // Explicit fixed color.
+   void setColor(const Color& color);
+@@ -35,9 +41,16 @@ private:
+   LayoutSize doMeasure(Renderer& renderer, const LayoutConstraints& constraints) override;
+   void doArrange(Renderer& renderer, const LayoutRect& rect) override;
+   void applyPalette();
++  void onGlassChanged() override { applyPalette(); }
++  void syncBackdrop();
+   LayoutSize measureWithConstraints(Renderer& renderer, const LayoutConstraints& constraints);
+ 
+   GlyphNode* m_glyphNode = nullptr;
++  // The unlit remainder of a level indicator, created for the icons that have one.
++  GlyphNode* m_backdropNode = nullptr;
++  std::string m_name;
++  bool m_filled = false;
++  bool m_centersInk = false;
+   bool m_suppressed = false;
+   float m_baselineOffset = 0.0F;
+   float m_logicalFontSize = 0.0F;
+diff --git a/src/pipewire/audio_glyphs.cpp b/src/pipewire/audio_glyphs.cpp
+index 189c0c367760dd6d08d8a853bf6845d3aae5b728..3c87bef23639e4bcc3b519c162777fe11eaca5b2 100644
+--- a/src/pipewire/audio_glyphs.cpp
++++ b/src/pipewire/audio_glyphs.cpp
+@@ -16,8 +16,8 @@ const char* audioVolumeGlyph(float volume, bool muted, bool isInput) {
+   if (muted || displayedVolumePercent(volume) == 0) {
+     return "volume-mute";
+   }
+-  if (volume < 0.4F) {
++  if (volume <= 1.0F / 3.0F) {
+     return "volume-low";
+   }
+-  return "volume-high";
++  return volume <= 2.0F / 3.0F ? "volume-medium" : "volume-high";
+ }
+diff --git a/src/pipewire/audio_glyphs.h b/src/pipewire/audio_glyphs.h
+index 90a9d25a07c2bbaa4037986360c2bbc23d21b219..9f734076a6906f50c1c2a3dee7c9119e29b553d7 100644
+--- a/src/pipewire/audio_glyphs.h
++++ b/src/pipewire/audio_glyphs.h
+@@ -1,7 +1,7 @@
+ #pragma once
+ 
+-// Canonical bar/OSD glyph for a sink (isInput == false) or source (isInput == true) given its
++// Canonical bar/OSD/Control Center glyph for a sink (isInput == false) or source (isInput == true) given its
+ // volume and effective mute. Single source of the speaker mute->slashed-icon rule and the
+-// volume-level thresholds so the bar widget and the OSD can never map the same state to different
++// volume-level thresholds so these surfaces can never map the same state to different
+ // icons.
+ const char* audioVolumeGlyph(float volume, bool muted, bool isInput);
+diff --git a/src/shell/bar/widgets/privacy_widget.cpp b/src/shell/bar/widgets/privacy_widget.cpp
+index f44b797d1409a0af0ebaf3c524bdc77b4163413c..aac2c639c0f1975ce42376817b835fe70288e603 100644
+--- a/src/shell/bar/widgets/privacy_widget.cpp
++++ b/src/shell/bar/widgets/privacy_widget.cpp
+@@ -57,18 +57,21 @@ void PrivacyWidget::create() {
+           ui::glyph({
+               .out = &m_micGlyph,
+               .glyph = "microphone-off",
++              .filled = true,
+               .glyphSize = Style::baseGlyphSize * m_contentScale,
+               .color = m_config.inactiveColor,
+           }),
+           ui::glyph({
+               .out = &m_cameraGlyph,
+               .glyph = "camera-off",
++              .filled = true,
+               .glyphSize = Style::baseGlyphSize * m_contentScale,
+               .color = m_config.inactiveColor,
+           }),
+           ui::glyph({
+               .out = &m_screenGlyph,
+               .glyph = "screen-share-off",
++              .filled = true,
+               .glyphSize = Style::baseGlyphSize * m_contentScale,
+               .color = m_config.inactiveColor,
+           })
+@@ -161,7 +164,7 @@ void PrivacyWidget::syncState() {
+   };
+ 
+   applyGlyph(m_micGlyph, current.micActive(), "microphone", "microphone-off");
+-  applyGlyph(m_cameraGlyph, current.cameraActive(), "camera", "camera-off");
++  applyGlyph(m_cameraGlyph, current.cameraActive(), "video", "video-off");
+   applyGlyph(m_screenGlyph, current.screenActive(), "screen-share", "screen-share-off");
+ 
+   if (auto* rootNode = root(); rootNode != nullptr) {
+diff --git a/src/shell/control_center/shortcut_registry.cpp b/src/shell/control_center/shortcut_registry.cpp
+index 39df55904286ba8c01aadf8167c413541dc14c0c..6e9a3d28fbb1e310f013abe975b1462dd71ae6a3 100644
+--- a/src/shell/control_center/shortcut_registry.cpp
++++ b/src/shell/control_center/shortcut_registry.cpp
+@@ -18,10 +18,12 @@
+ #include "shell/control_center/shortcut_services.h"
+ #include "shell/keyboard_layout_label.h"
+ #include "shell/panel/panel_manager.h"
++#include "shell/status_glyphs.h"
+ #include "system/gamma_service.h"
+ #include "system/weather_service.h"
+ #include "theme/theme_service.h"
+ 
++#include <algorithm>
+ #include <array>
+ #include <cmath>
+ #include <format>
+@@ -31,7 +33,7 @@
+ 
+ namespace {
+   void openTab(std::string_view tab) {
+-    PanelManager::instance().togglePanel("control-center", PanelOpenRequest{.context = tab});
++    PanelManager::instance().togglePanel("control-center", PanelOpenRequest{.context = tab, .fromHome = true});
+   }
+ 
+   // ── Toggle shortcuts ────────────────────────────────────────────────────────
+@@ -44,9 +46,12 @@ namespace {
+     std::string displayLabel() const override {
+       if (m_svc != nullptr) {
+         const NetworkState& state = m_svc->state();
+-        if (state.kind == NetworkConnectivity::Wireless && state.connected && !state.ssid.empty()) {
++        if (active() && state.kind == NetworkConnectivity::Wireless && state.connected && !state.ssid.empty()) {
+           return state.ssid;
+         }
++        if (const auto* ap = networkBesideWired(); ap != nullptr) {
++          return ap->ssid;
++        }
+       }
+       return defaultLabel();
+     }
+@@ -58,6 +63,9 @@ namespace {
+       if (m_svc == nullptr || !m_svc->available()) {
+         return "wifi-question";
+       }
++      if (const auto* ap = networkBesideWired(); ap != nullptr) {
++        return network_display::wifiGlyphForSignal(ap->strength);
++      }
+       return network_display::wifiGlyphForState(m_svc->state());
+     }
+     bool isToggle() const override { return true; }
+@@ -68,8 +76,20 @@ namespace {
+       }
+     }
+     void onRightClick() override { openTab("network"); }
++    bool opensPage() const override { return true; }
+ 
+   private:
++    // The joined network while a cable carries the default route, which is what the state describes.
++    const AccessPointInfo* networkBesideWired() const {
++      const auto& state = m_svc->state();
++      if (state.kind != NetworkConnectivity::Wired || !state.wirelessEnabled) {
++        return nullptr;
++      }
++      const auto& aps = m_svc->accessPoints();
++      const auto ap = std::ranges::find_if(aps, &AccessPointInfo::active);
++      return ap != aps.end() ? &*ap : nullptr;
++    }
++
+     INetworkService* m_svc;
+   };
+ 
+@@ -79,9 +99,8 @@ namespace {
+     std::string_view id() const override { return "bluetooth"; }
+     std::string defaultLabel() const override { return i18n::tr("control-center.shortcuts.bluetooth"); }
+     static constexpr std::string_view kIconOn = "bluetooth";
+-    static constexpr std::string_view kIconOff = "bluetooth-off";
+-    std::string_view iconOn() const override { return kIconOn; }
+-    std::string_view iconOff() const override { return kIconOff; }
++    std::string_view iconOn() const override { return status_glyphs::bluetooth(true); }
++    std::string_view iconOff() const override { return status_glyphs::bluetooth(false); }
+     bool isToggle() const override { return true; }
+     bool active() const override { return m_svc != nullptr && m_svc->state().powered; }
+     void onClick() override {
+@@ -90,6 +109,7 @@ namespace {
+       }
+     }
+     void onRightClick() override { openTab("bluetooth"); }
++    bool opensPage() const override { return true; }
+ 
+   private:
+     BluetoothService* m_svc;
+@@ -119,10 +139,19 @@ namespace {
+       // though the service is in day phase.
+       return i18n::tr("control-center.shortcuts.nightlight-states.scheduled-day");
+     }
++    std::string statusLabel() const override {
++      if (m_svc == nullptr || !m_svc->enabled() || m_svc->forceEnabled()) {
++        return Shortcut::statusLabel(active());
++      }
++      return i18n::tr(
++          m_svc->active() ? "control-center.shortcuts.nightlight-status.until-sunrise"
++                          : "control-center.shortcuts.nightlight-status.until-sunset"
++      );
++    }
+     std::string_view iconOn() const override {
+       return m_svc != nullptr && m_svc->forceEnabled() ? "nightlight-forced" : "nightlight-on";
+     }
+-    static constexpr std::string_view kIconOff = "nightlight-off";
++    static constexpr std::string_view kIconOff = "nightlight-on";
+     std::string_view iconOff() const override { return kIconOff; }
+     bool isToggle() const override { return true; }
+     bool active() const override { return m_svc != nullptr && (m_svc->forceEnabled() || m_svc->active()); }
+@@ -148,8 +177,8 @@ namespace {
+     explicit NotificationShortcut(NotificationManager* svc) : m_svc(svc) {}
+     std::string_view id() const override { return "notification"; }
+     std::string defaultLabel() const override { return i18n::tr("control-center.shortcuts.notification"); }
+-    static constexpr std::string_view kIconOn = "bell-off";
+-    static constexpr std::string_view kIconOff = "bell";
++    static constexpr std::string_view kIconOn = "do-not-disturb";
++    static constexpr std::string_view kIconOff = "do-not-disturb";
+     std::string_view iconOn() const override { return kIconOn; }
+     std::string_view iconOff() const override { return kIconOff; }
+     bool isToggle() const override { return true; }
+@@ -160,6 +189,7 @@ namespace {
+       }
+     }
+     void onRightClick() override { openTab("notifications"); }
++    bool opensPage() const override { return true; }
+ 
+   private:
+     NotificationManager* m_svc;
+@@ -170,28 +200,14 @@ namespace {
+     explicit DarkModeShortcut(noctalia::theme::ThemeService* svc) : m_svc(svc) {}
+     std::string_view id() const override { return "dark_mode"; }
+     std::string defaultLabel() const override { return i18n::tr("control-center.shortcuts.dark-mode.dark"); }
+-    std::string displayLabel() const override {
+-      if (m_svc == nullptr) {
+-        return defaultLabel();
+-      }
+-      switch (m_svc->configuredMode()) {
+-      case ThemeMode::Dark:
+-        return i18n::tr("control-center.shortcuts.dark-mode.dark");
+-      case ThemeMode::Light:
+-        return i18n::tr("control-center.shortcuts.dark-mode.light");
+-      case ThemeMode::Auto:
+-        return i18n::tr("control-center.shortcuts.dark-mode.auto");
+-      }
+-      return defaultLabel();
+-    }
+     static constexpr std::string_view kIcon = "theme-mode";
+     std::string_view iconOn() const override { return kIcon; }
+     std::string_view iconOff() const override { return kIcon; }
+     bool isToggle() const override { return true; }
+-    bool active() const override { return m_svc != nullptr && m_svc->configuredMode() != ThemeMode::Light; }
++    bool active() const override { return m_svc != nullptr && m_svc->resolvedMode() == "dark"; }
+     void onClick() override {
+       if (m_svc != nullptr) {
+-        m_svc->cycleMode();
++        m_svc->toggleLightDark();
+       }
+     }
+ 
+@@ -225,7 +241,7 @@ namespace {
+     explicit AudioShortcut(PipeWireService* svc) : m_svc(svc) {}
+     std::string_view id() const override { return "audio"; }
+     std::string defaultLabel() const override { return i18n::tr("control-center.shortcuts.audio"); }
+-    static constexpr std::string_view kIconOn = "volume-x";
++    static constexpr std::string_view kIconOn = "volume-mute";
+     static constexpr std::string_view kIconOff = "volume-high";
+     std::string_view iconOn() const override { return kIconOn; }
+     std::string_view iconOff() const override { return kIconOff; }
+@@ -245,6 +261,7 @@ namespace {
+       }
+     }
+     void onRightClick() override { openTab("audio"); }
++    bool opensPage() const override { return true; }
+ 
+   private:
+     PipeWireService* m_svc;
+@@ -275,6 +292,7 @@ namespace {
+       }
+     }
+     void onRightClick() override { openTab("audio"); }
++    bool opensPage() const override { return true; }
+ 
+   private:
+     PipeWireService* m_svc;
+@@ -342,6 +360,7 @@ namespace {
+     std::string_view iconOff() const override { return kIcon; }
+     void onClick() override { openTab("weather"); }
+     void onRightClick() override { openTab("weather"); }
++    bool opensPage() const override { return true; }
+ 
+   private:
+     WeatherService* m_svc;
+@@ -417,6 +436,7 @@ namespace {
+       }
+     }
+     void onRightClick() override { openTab("media"); }
++    bool opensPage() const override { return true; }
+ 
+   private:
+     MprisService* m_svc;
+@@ -431,6 +451,7 @@ namespace {
+     std::string_view iconOff() const override { return kIcon; }
+     void onClick() override { openTab("system"); }
+     void onRightClick() override { openTab("system"); }
++    bool opensPage() const override { return true; }
+   };
+ 
+   class ScreenTimeShortcut final : public Shortcut {
+@@ -442,6 +463,7 @@ namespace {
+     std::string_view iconOff() const override { return kIcon; }
+     void onClick() override { openTab("screen-time"); }
+     void onRightClick() override { openTab("screen-time"); }
++    bool opensPage() const override { return true; }
+   };
+ 
+   class WallpaperShortcut final : public Shortcut {
+@@ -596,6 +618,15 @@ namespace {
+ 
+ } // namespace
+ 
++std::string Shortcut::statusLabel(bool on) { return i18n::tr(on ? "common.states.on" : "common.states.off"); }
++
++std::string Shortcut::statusLabel() const {
++  if (std::string detail = displayLabel(); detail != defaultLabel()) {
++    return detail;
++  }
++  return isToggle() ? statusLabel(active()) : std::string{};
++}
++
+ std::vector<ShortcutRegistry::CatalogEntry> ShortcutRegistry::catalog() {
+   // Built-in shortcuts plus every currently active plugin [[shortcut]] entry.
+   auto result = kBuiltinShortcuts
+diff --git a/src/shell/control_center/shortcut_registry.h b/src/shell/control_center/shortcut_registry.h
+index 17f68653a5beb5861603d872b0fcc858be212ac0..86e9ce1803392a03f79f250ae1da8f4b8963b768 100644
+--- a/src/shell/control_center/shortcut_registry.h
++++ b/src/shell/control_center/shortcut_registry.h
+@@ -12,6 +12,9 @@ public:
+   virtual std::string_view id() const = 0;
+   virtual std::string defaultLabel() const = 0;
+   virtual std::string displayLabel() const { return defaultLabel(); }
++  // The state under the name on a tile; empty for a plain action.
++  virtual std::string statusLabel() const;
++  static std::string statusLabel(bool on);
+   virtual std::string displayIcon() const { return std::string(currentIcon()); }
+   virtual std::string_view iconOn() const = 0;
+   virtual std::string_view iconOff() const = 0;
+@@ -22,6 +25,8 @@ public:
+ 
+   virtual void onClick() {}
+   virtual void onRightClick() {}
++  // Whether onRightClick() shows the page behind the tile.
++  virtual bool opensPage() const { return false; }
+   /// direction >= 0 scrolls forward (e.g. toward performance), direction < 0 backward.
+   virtual void onScroll(int /*direction*/) {}
+ 
+diff --git a/src/shell/osd/keyboard_backlight_osd.cpp b/src/shell/osd/keyboard_backlight_osd.cpp
+index ca691dbe0c44f1521bc1893cb5a3bfcd1f20cb6d..a82667984083b5d896de548e0095d7a5a313d350 100644
+--- a/src/shell/osd/keyboard_backlight_osd.cpp
++++ b/src/shell/osd/keyboard_backlight_osd.cpp
+@@ -9,21 +9,15 @@
+ 
+ namespace {
+ 
+-  const char* kbdBacklightIcon(float brightness) {
+-    if (brightness <= 0.0F) {
+-      return "keyboard-off";
+-    }
+-    return "keyboard";
+-  }
+-
+   OsdContent makeKbdBacklightContent(float brightness) {
+     const float progress = std::clamp(brightness, 0.0F, 1.0F);
+     const int percent = static_cast<int>(std::round(progress * 100.0F));
+     return OsdContent{
+         .kind = OsdKind::KeyboardBacklight,
+-        .icon = kbdBacklightIcon(progress),
++        .icon = "keyboard-light",
+         .value = std::to_string(percent) + "%",
+         .progress = progress,
++        .inactive = progress <= 0.0F,
+     };
+   }
+ 
+diff --git a/src/shell/osd/keyboard_layout_osd.cpp b/src/shell/osd/keyboard_layout_osd.cpp
+index 86f16448f526bf128cf891ce256e427891d74007..b2a1abfd85f4793740ccd58651e5432233971caa 100644
+--- a/src/shell/osd/keyboard_layout_osd.cpp
++++ b/src/shell/osd/keyboard_layout_osd.cpp
+@@ -14,7 +14,7 @@ namespace {
+   OsdContent makeKeyboardLayoutContent(std::string value) {
+     return OsdContent{
+         .kind = OsdKind::KeyboardLayout,
+-        .icon = "keyboard",
++        .icon = "world",
+         .value = std::move(value),
+         .showProgress = false,
+     };
+@@ -22,13 +22,13 @@ namespace {
+ 
+   OsdContent makeLayoutContent(const std::string& layoutName, const Config& config) {
+     return makeKeyboardLayoutContent(resolveKeyboardLayoutLabel(
+-        layoutName, KeyboardLayoutDisplayMode::Short, config.shell.keyboardLayout.customLabels
++        layoutName, KeyboardLayoutDisplayMode::Full, config.shell.keyboardLayout.customLabels
+     ));
+   }
+ 
+   OsdContent makeInputMethodContent(const FcitxInputMethodState& state, const Config& config) {
+     return makeKeyboardLayoutContent(
+-        resolveInputMethodLabel(state.label, KeyboardLayoutDisplayMode::Short, config.shell.keyboardLayout.customLabels)
++        resolveInputMethodLabel(state.label, KeyboardLayoutDisplayMode::Full, config.shell.keyboardLayout.customLabels)
+     );
+   }
+ 
+diff --git a/src/shell/osd/media_osd.cpp b/src/shell/osd/media_osd.cpp
+index 8300c5483ff50dcf223dbcb446eb2b3fa58dbe16..acf78142010e6bc375abca4fa50104108dde159e 100644
+--- a/src/shell/osd/media_osd.cpp
++++ b/src/shell/osd/media_osd.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "core/log.h"
+ #include "dbus/mpris/mpris_service.h"
++#include "pipewire/audio_glyphs.h"
+ 
+ #include <algorithm>
+ #include <chrono>
+@@ -23,7 +24,7 @@ namespace {
+     const std::string artist = joinedArtists(player.artists);
+     return OsdContent{
+         .kind = OsdKind::Media,
+-        .icon = "disc",
++        .icon = "music",
+         .value = artist.empty() ? player.title : player.title + " - " + artist,
+         .showProgress = false,
+     };
+@@ -36,7 +37,7 @@ namespace {
+     const std::string level = std::to_string(percent) + "%";
+     return OsdContent{
+         .kind = OsdKind::MediaVolume,
+-        .icon = "disc",
++        .icon = audioVolumeGlyph(static_cast<float>(volume), false, false),
+         .value = playerName.empty() ? level : playerName + " - " + level,
+         .showProgress = false,
+         .overLimit = percent > 100,
+diff --git a/src/shell/osd/privacy_osd.cpp b/src/shell/osd/privacy_osd.cpp
+index 8ddbef56a56eaa448ea788fc5588c8a5d57897eb..f19b87695f9de0a223013f85556600842e08abf0 100644
+--- a/src/shell/osd/privacy_osd.cpp
++++ b/src/shell/osd/privacy_osd.cpp
+@@ -18,23 +18,26 @@ namespace {
+     case PrivacyKind::Mic:
+       return OsdContent{
+           .kind = OsdKind::Privacy,
+-          .icon = active ? "microphone" : "microphone-off",
++          .icon = active ? "microphone" : "microphone-mute",
+           .value = i18n::tr(active ? "osd.privacy.mic-on" : "osd.privacy.mic-off"),
+           .showProgress = false,
++          .inactive = !active,
+       };
+     case PrivacyKind::Camera:
+       return OsdContent{
+           .kind = OsdKind::Privacy,
+-          .icon = active ? "camera" : "camera-off",
++          .icon = active ? "video" : "video-off",
+           .value = i18n::tr(active ? "osd.privacy.camera-on" : "osd.privacy.camera-off"),
+           .showProgress = false,
++          .inactive = !active,
+       };
+     case PrivacyKind::Screen:
+       return OsdContent{
+           .kind = OsdKind::Privacy,
+-          .icon = active ? "screen-share" : "screen-share-off",
++          .icon = "screen-share",
+           .value = i18n::tr(active ? "osd.privacy.screen-on" : "osd.privacy.screen-off"),
+           .showProgress = false,
++          .inactive = !active,
+       };
+     }
+ 
+diff --git a/src/shell/status_glyphs.h b/src/shell/status_glyphs.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3e5bd9b3cd2e5cd41048a01bf48d3412e234a4d3
+--- /dev/null
++++ b/src/shell/status_glyphs.h
+@@ -0,0 +1,14 @@
++#pragma once
++
++// The symbol of each state, in one place: the menu bar, Control Center and the capsule
++// ask here, so a state looks the same on all of them. Volume, Wi-Fi and power profiles
++// have theirs in audio_glyphs.h, network_display.h and power_profiles_service.h.
++// Night Light and Caffeine have one symbol each, dimmed while they are off.
++namespace status_glyphs {
++
++  inline const char* brightness(float level) { return level < 1.0F / 3.0F ? "brightness-low" : "brightness-high"; }
++
++  // As in macOS, a connected device does not change the symbol; the tooltip names it.
++  inline const char* bluetooth(bool on) { return on ? "bluetooth" : "bluetooth-off"; }
++
++} // namespace status_glyphs
+diff --git a/tests/audio_glyphs_test.cpp b/tests/audio_glyphs_test.cpp
+index a54e2474fb91174efb0ddbce85b36341f88d0f45..42437bdafe78658267db0729b9755d260d08d46f 100644
+--- a/tests/audio_glyphs_test.cpp
++++ b/tests/audio_glyphs_test.cpp
+@@ -9,8 +9,10 @@ int main() {
+   TEST_CHECK(std::strcmp(audioVolumeGlyph(0.004F, false, false), "volume-mute") == 0);
+   // Speaker volume displayed above 0%.
+   TEST_CHECK(std::strcmp(audioVolumeGlyph(0.006F, false, false), "volume-low") == 0);
+-  TEST_CHECK(std::strcmp(audioVolumeGlyph(0.39F, false, false), "volume-low") == 0);
+-  TEST_CHECK(std::strcmp(audioVolumeGlyph(0.4F, false, false), "volume-high") == 0);
++  TEST_CHECK(std::strcmp(audioVolumeGlyph(0.33F, false, false), "volume-low") == 0);
++  TEST_CHECK(std::strcmp(audioVolumeGlyph(0.34F, false, false), "volume-medium") == 0);
++  TEST_CHECK(std::strcmp(audioVolumeGlyph(0.66F, false, false), "volume-medium") == 0);
++  TEST_CHECK(std::strcmp(audioVolumeGlyph(0.67F, false, false), "volume-high") == 0);
+   TEST_CHECK(std::strcmp(audioVolumeGlyph(0.8F, true, false), "volume-mute") == 0);
+   TEST_CHECK(std::strcmp(audioVolumeGlyph(0.0F, false, true), "microphone-mute") == 0);
+   TEST_CHECK(std::strcmp(audioVolumeGlyph(0.8F, true, true), "microphone-mute") == 0);

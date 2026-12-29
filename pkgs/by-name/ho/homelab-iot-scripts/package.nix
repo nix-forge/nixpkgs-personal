@@ -20,6 +20,10 @@ buildNpmPackage {
       ./scrypted-managed-settings.cts
       ./scrypted-plugin-install.cts
       ./scrypted-plugin-marker.cts
+      # nix-homelab runs these fixtures against its selected Scrypted server.
+      ./scrypted-auth.test.cts
+      ./scrypted-managed-settings.test.cts
+      ./scrypted-plugin-marker.test.cts
     ];
   };
   nodejs = nodejs_24;

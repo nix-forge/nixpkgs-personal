@@ -1,8 +1,18 @@
-files.extend-exclude = ["flake.lock", "flake/dev/flake.lock", ".git/**"]
+files.extend-exclude = [
+  "flake.lock",
+  "flake/dev/flake.lock",
+  ".git/**",
+  # Generated kernel option names, not prose.
+  "pkgs/by-name/ca/cachyos-eac-zen4/kernel.config",
+]
 
 [default]
-# Git patch index lines contain hexadecimal blob IDs, not prose.
-extend-ignore-re = ['(?m)^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]{6})?$']
+extend-ignore-re = [
+  # Git patch index lines contain hexadecimal blob IDs, not prose.
+  '(?m)^index [0-9a-f]+\.\.[0-9a-f]+(?: [0-7]{6})?$',
+  # Patch hunk headers repeat truncated upstream source lines.
+  '(?m)^@@ .*$',
+]
 
 [default.extend-words]
 certifi = "certifi" # Python trust-store package name and its source pin fields.
@@ -27,6 +37,15 @@ EnableUPnP = "EnableUPnP" # Jellyfin configuration element.
 PNGs = "PNGs"             # Plural of the PNG image format.
 # FigCraft upstream test name, used verbatim in the Darwin test filter.
 sketch_text_gets_sketchs_natural_line = "sketch_text_gets_sketchs_natural_line"
+
+[type.noctalia-shell-patches]
+extend-glob = ["control-center.patch", "desktop.patch", "menu-bar.patch"]
+
+[type.noctalia-shell-patches.extend-words]
+# Upstream variable names and the wording of an upstream comment.
+ba = "ba"
+iy = "iy"
+Unparseable = "Unparseable"
 
 [type.wardrowbe-translations]
 extend-glob = ["outfit-browsing.patch"]

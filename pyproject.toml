@@ -35,7 +35,7 @@ ignore = [
   "missing-type-function-argument",
   "missing-type-args",
   "missing-type-kwargs",
-  "missing-return-type-undocumented-public-function",
+  "missing-return-type-public-function",
   "missing-return-type-private-function",
   "missing-return-type-special-method",
   # Package helpers are internal CLIs, not a public Python API.
@@ -143,6 +143,14 @@ strict = true
   "magic-value-comparison",
   "print",
 ]
+"pkgs/by-name/no/noctalia-compact-controls/symbols/*.py" = [
+  # Shapes take plain coordinates, and fontTools pens fix their method names.
+  "invalid-function-name",
+  "magic-value-comparison",
+  "print",
+  "too-many-arguments",
+  "too-many-positional-arguments",
+]
 "pkgs/by-name/tt/ttf-ms-win11-auto/font_manifest.py" = [
   "docstring-missing-exception",
   "docstring-missing-returns",
@@ -180,6 +188,8 @@ replace-imports-with-any = ["uharfbuzz"]
 allowed-unresolved-imports = ["atheris", "lxml.etree"]
 
 [tool.ty.environment]
+# noctalia-application-symbols imports these modules through PYTHONPATH.
+extra-paths = ["pkgs/by-name/no/noctalia-compact-controls/symbols"]
 python-version = "3.14"
 python-platform = "all"
 

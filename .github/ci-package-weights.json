@@ -1,14 +1,6 @@
 {
   "default": 1,
   "weights": {
-    "craft-launcher": 15,
-    "designcraft": 50,
-    "effectcraft": 65,
-    "figcraft": 46,
-    "filmcraft": 35,
-    "jellyfin-plugin-moonbase": 9,
-    "maintainerr": 100,
-    "noctalia-personal": 24,
-    "rea": 100
+    "jellyfin-plugin-moonbase": 9
   }
 }

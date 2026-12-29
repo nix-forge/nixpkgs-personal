@@ -2,6 +2,9 @@
   noctalia-greeter,
   mesa,
   lib,
+  # Program that gives a Tabler font and its catalog the desktop's own icons.
+  # Without it the greeter keeps its stock icons.
+  symbolFontInstaller ? null,
 }:
 noctalia-greeter.overrideAttrs (old: {
   pname = "noctalia-greeter-personal";
@@ -12,8 +15,12 @@ noctalia-greeter.overrideAttrs (old: {
     export __EGL_VENDOR_LIBRARY_FILENAMES="${mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
   '';
   prePatch = (old.prePatch or "") + (builtins.readFile ./scripts/pre-patch.sh);
-  # The upstream release is supplied by Nixpkgs. Review and rebase the UX patch
-  # with each update rather than running the unmodified package's updater.
+  postPatch =
+    (old.postPatch or "")
+    + lib.optionalString (symbolFontInstaller != null) ''
+      ${symbolFontInstaller} assets/fonts/tabler.ttf assets/fonts/tabler.json
+    '';
+  # Review and rebase the UX patch with each upstream update.
   passthru = removeAttrs (old.passthru or { }) [ "updateScript" ];
   meta = old.meta // {
     maintainers = [ ];

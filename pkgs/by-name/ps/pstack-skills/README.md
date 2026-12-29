@@ -1,5 +1,7 @@
 # pstack-skills
 
+The package installs skills below `share/skills/pstack-skills`.
+
 Build the package on a platform listed in `package.nix`:
 
 ```sh

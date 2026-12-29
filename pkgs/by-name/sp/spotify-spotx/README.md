@@ -39,6 +39,14 @@ It owns the output path, version override and Darwin update/signing controls.
 Installer, cache deletion, interactive and obsolete `--oldui` options are rejected.
 The default music-only Home choice remains `--hide`.
 
+## macOS signing
+
+SpotX invalidates Spotify's signature, so the Darwin adapter re-signs the bundle
+ad hoc with the hardened runtime. Without the vendor Team ID, every helper app
+needs `com.apple.security.cs.disable-library-validation` to load the bundled
+libraries. Missing it shows as a main-process segmentation fault about a second
+after launch. The signing phase fails if a helper app lacks the entitlement.
+
 ## Updates
 
 Run `python3 pkgs/by-name/sp/spotify-spotx/update.py --dry-run` from the repository root

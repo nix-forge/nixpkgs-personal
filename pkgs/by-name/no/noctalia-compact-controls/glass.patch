@@ -1,0 +1,1124 @@
+diff --git a/lib/render/programs/rect_program.cpp b/lib/render/programs/rect_program.cpp
+index b46dfa80fa2c9e5561927aa19161f2eb2d795401..bb815dfe3f71a29054838fdaa2022a6d7717f423 100644
+--- a/lib/render/programs/rect_program.cpp
++++ b/lib/render/programs/rect_program.cpp
+@@ -323,6 +323,16 @@ void main() {
+     float outer_coverage = coverage_for(outer_distance);
+     if (u_invert_fill == 1) outer_coverage = 1.0 - outer_coverage;
+ 
++    float gradient_pos = clamp(dot(uv, u_gradient_direction), 0.0, 1.0);
++    vec4 fill_base;
++    if (u_fill_mode == 0) {
++        fill_base = vec4(0.0);
++    } else if (u_fill_mode == 1) {
++        fill_base = u_color;
++    } else {
++        fill_base = gradient_fill(gradient_pos);
++    }
++
+     if (shadow) {
+         float cutout_aa = 0.85;
+         float shadow_outer_coverage = 1.0 - smoothstep(-aa, aa, outer_distance);
+@@ -332,24 +342,14 @@ void main() {
+             float exclusion_mask = 1.0 - smoothstep(-cutout_aa, cutout_aa, exclusion_distance);
+             shadow_coverage *= 1.0 - exclusion_mask;
+         }
+-        float out_alpha = u_color.a * shadow_coverage;
++        float out_alpha = fill_base.a * shadow_coverage;
+         if (out_alpha <= 0.0) {
+             discard;
+         }
+-        gl_FragColor = vec4(u_color.rgb * out_alpha, out_alpha);
++        gl_FragColor = vec4(fill_base.rgb * out_alpha, out_alpha);
+         return;
+     }
+ 
+-    float gradient_pos = clamp(dot(uv, u_gradient_direction), 0.0, 1.0);
+-    vec4 fill_base;
+-    if (u_fill_mode == 0) {
+-        fill_base = vec4(0.0);
+-    } else if (u_fill_mode == 1) {
+-        fill_base = u_color;
+-    } else {
+-        fill_base = gradient_fill(gradient_pos);
+-    }
+-
+     if (!border) {
+         float out_alpha = fill_base.a * outer_coverage;
+         if (out_alpha <= 0.0) {
+diff --git a/lib/ui/glass.cpp b/lib/ui/glass.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..81f5e7d1bdf28bd569166796167b82f1f01a0588
+--- /dev/null
++++ b/lib/ui/glass.cpp
+@@ -0,0 +1,113 @@
++#include "ui/glass.h"
++
++#include "ui/controls/box.h"
++#include "ui/controls/flex.h"
++#include "ui/design.h"
++#include "ui/style.h"
++
++#include <algorithm>
++#include <cmath>
++
++namespace ui::glass {
++
++  namespace {
++
++    Theme g_theme;
++
++    // The transparent stop keeps black's channels, so the ramp does not grey out.
++    constexpr GradientStop shade(float position, float alpha) {
++      return {.position = position, .color = Color{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = alpha}};
++    }
++
++    Shadow shadowFor(Role role) noexcept {
++      switch (role) {
++      case Role::Panel:
++        return g_theme.panel;
++      case Role::Menu:
++        return g_theme.menu;
++      case Role::SearchField:
++      case Role::SearchTray:
++        return g_theme.search;
++      case Role::Toolbar:
++        return g_theme.toolbar;
++      case Role::Banner:
++      case Role::Tile:
++      case Role::Dock:
++      case Role::Hud:
++      case Role::Switcher:
++        return {};
++      }
++      return {};
++    }
++
++    template <typename Surface> void applyTo(Surface& surface, Role role, Backing backing) {
++      const Spec paint = spec(role, backing);
++      surface.setFill(paint.fill);
++      surface.setBorder(paint.edge, paint.edgeWidth);
++      surface.setOnGlass(active(backing));
++    }
++
++  } // namespace
++
++  void setTheme(const Theme& theme) {
++    g_theme = theme;
++    g_theme.mask = std::clamp(theme.mask, 0.05F, 1.0F);
++  }
++
++  const Theme& theme() noexcept { return g_theme; }
++
++  bool active(Backing backing) noexcept { return g_theme.compositor && backing == Backing::Layer; }
++
++  Spec spec(Role role, Backing backing) noexcept {
++    if (active(backing)) {
++      return {
++          .fill = fixedColorSpec(Color{.r = 0.0F, .g = 0.0F, .b = 0.0F, .a = g_theme.mask}),
++          .edge = clearColorSpec(),
++      };
++    }
++    ColorSpec fill = colorSpecFromRole(ColorRole::Surface);
++    fill.lift = design::tone::surfaceLift;
++    return {
++        .fill = fill,
++        .edge = colorSpecFromRole(ColorRole::OnSurface, design::tone::separator),
++        .edgeWidth = role == Role::Menu && !Style::popupBordersEnabled() ? 0.0F : Style::borderWidth,
++    };
++  }
++
++  void setInk(Node& content, Backing backing) { content.setOnGlass(active(backing)); }
++
++  void apply(Box& surface, Role role, Backing backing) { applyTo(surface, role, backing); }
++  void apply(Flex& surface, Role role, Backing backing) { applyTo(surface, role, backing); }
++
++  Room room(Role role, Backing backing) noexcept {
++    const Shadow shadow = shadowFor(role);
++    if (!active(backing) || shadow.blur <= 0.0F) {
++      return {};
++    }
++    // Two and a half sigma: what is cut off there is under one level of white.
++    const auto side = static_cast<std::int32_t>(std::ceil(1.25F * shadow.blur));
++    const auto drop = static_cast<std::int32_t>(std::ceil(shadow.offsetY));
++    return {.left = side, .right = side, .up = std::max(side - drop, 2), .down = side + drop};
++  }
++
++  std::array<GradientStop, 4> shadeStops(Role role) noexcept {
++    switch (role) {
++    case Role::SearchField:
++      return {shade(0.0F, 0.93F), shade(0.30F, 0.81F), shade(0.60F, 0.62F), shade(1.0F, 0.36F)};
++    case Role::SearchTray:
++      return {shade(0.0F, 0.35F), shade(0.15F, 0.27F), shade(0.43F, 0.19F), shade(0.65F, 0.0F)};
++    default:
++      return {};
++    }
++  }
++
++  RoundedRectStyle shadeStyle(Role role, const Radii& radii) noexcept {
++    return {
++        .fillMode = FillMode::LinearGradient,
++        .gradientDirection = GradientDirection::Vertical,
++        .gradientStops = shadeStops(role),
++        .radius = radii,
++    };
++  }
++
++} // namespace ui::glass
+diff --git a/lib/ui/glass.h b/lib/ui/glass.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9137a8ba94f1e418894272eac9d8703f4bd6d7be
+--- /dev/null
++++ b/lib/ui/glass.h
+@@ -0,0 +1,93 @@
++#pragma once
++
++#include "render/core/render_styles.h"
++#include "ui/palette.h"
++
++#include <array>
++#include <cstdint>
++
++class Box;
++class Flex;
++class Node;
++
++// Liquid Glass. A surface names its role; the compositor makes the material (tone,
++// blur, rim, shadow) behind the shape painted here. With compositor glass the paint is
++// a key: black at one alpha for every role, which the compositor removes. Without it,
++// the surface is an opaque lifted panel with a hairline.
++namespace ui::glass {
++
++  enum class Role : std::uint8_t {
++    Panel,       // popovers, alerts, Control Center details, Notification Center
++    Menu,        // popup menus, dropdowns, tooltips
++    Banner,      // notification banners
++    SearchField, // Spotlight capsule
++    SearchTray,  // Spotlight results
++    Tile,        // Control Center modules
++    Dock,
++    Hud,      // volume and brightness capsule
++    Switcher, // window switcher strip
++    Toolbar,  // floating capture toolbars
++  };
++
++  // Layer: a surface of its own, popups of any window included. Window: a shape inside a
++  // toplevel window, above its content, where the compositor has nothing to show.
++  enum class Backing : std::uint8_t { Layer, Window };
++
++  struct Shadow {
++    float offsetY = 0.0F;
++    float blur = 0.0F;
++
++    bool operator==(const Shadow&) const = default;
++  };
++
++  struct Theme {
++    bool compositor = false;
++    float mask = 0.30F;
++    Shadow panel;
++    Shadow menu;
++    Shadow search;
++    Shadow toolbar;
++
++    bool operator==(const Theme&) const = default;
++  };
++
++  void setTheme(const Theme& theme);
++  [[nodiscard]] const Theme& theme() noexcept;
++
++  // True when the compositor supplies the material for this backing.
++  [[nodiscard]] bool active(Backing backing = Backing::Layer) noexcept;
++
++  struct Spec {
++    ColorSpec fill;
++    ColorSpec edge;
++    float edgeWidth = 0.0F;
++  };
++  [[nodiscard]] Spec spec(Role role, Backing backing = Backing::Layer) noexcept;
++
++  // Paints fill and edge, and gives the surface's own children the glass ink (Node::onGlass).
++  // The corner radius stays the caller's, from design::radius.
++  void apply(Box& surface, Role role, Backing backing = Backing::Layer);
++  void apply(Flex& surface, Role role, Backing backing = Backing::Layer);
++
++  // The glass ink for content that is not a child of the painted shape: call it on the node
++  // that holds both. Labels, fills and buttons in it then read on dark glass in the light
++  // appearance too, with the usual colour roles.
++  void setInk(Node& content, Backing backing = Backing::Layer);
++
++  // Transparent margin the surface must leave around its shape for the compositor's
++  // shadow, in logical units. Zero when there is none to draw.
++  struct Room {
++    std::int32_t left = 0;
++    std::int32_t right = 0;
++    std::int32_t up = 0;
++    std::int32_t down = 0;
++  };
++  [[nodiscard]] Room room(Role role, Backing backing = Backing::Layer) noexcept;
++
++  // Spotlight darkens from the top. These stops go on a vertical gradient over the
++  // whole shape, under its content; every other role has none (all clear).
++  [[nodiscard]] std::array<GradientStop, 4> shadeStops(Role role) noexcept;
++  // The shade as a style for a Box or RectNode covering the shape.
++  [[nodiscard]] RoundedRectStyle shadeStyle(Role role, const Radii& radii) noexcept;
++
++} // namespace ui::glass
+diff --git a/lib/ui/popup_chrome.cpp b/lib/ui/popup_chrome.cpp
+index 17c076e86eccae8dd100f47f0a0b51942db1cb7a..ccefcf727beac9fe3447840a722d038cb4e2867c 100644
+--- a/lib/ui/popup_chrome.cpp
++++ b/lib/ui/popup_chrome.cpp
+@@ -4,12 +4,16 @@
+ #include "render/scene/rect_node.h"
+ #include "ui/builders.h"
+ #include "ui/controls/box.h"
++#include "ui/design.h"
+ #include "ui/style.h"
+ #include "wayland/popup_surface.h"
++#include "xdg-shell-client-protocol.h"
+ 
+ #include <algorithm>
+ #include <cmath>
++#include <cstdlib>
+ #include <memory>
++#include <utility>
+ 
+ namespace {
+ 
+@@ -32,14 +36,20 @@ namespace popup_chrome {
+     };
+   }
+ 
+-  Geometry
+-  computeGeometry(float contentWidth, float contentHeight, const ShadowStyle& shadow, bool componentShadow) noexcept {
++  Geometry computeGeometry(
++      float contentWidth, float contentHeight, const ShadowStyle& shadow, bool componentShadow,
++      ui::glass::Backing backing
++  ) noexcept {
+     Geometry geometry{
++        .backing = backing,
+         .contentWidth = std::max(1.0F, contentWidth),
+         .contentHeight = std::max(1.0F, contentHeight),
+     };
+ 
+-    if (surface_shadow::enabled(componentShadow, shadow)) {
++    if (ui::glass::active(backing)) {
++      const auto room = ui::glass::room(ui::glass::Role::Menu, backing);
++      geometry.bleed = {.left = room.left, .right = room.right, .up = room.up, .down = room.down};
++    } else if (surface_shadow::enabled(componentShadow, shadow)) {
+       geometry.bleed = surface_shadow::bleed(componentShadow, shadow);
+       geometry.bleed.left += kShadowSafetyPadding;
+       geometry.bleed.right += kShadowSafetyPadding;
+@@ -54,41 +64,26 @@ namespace popup_chrome {
+     return geometry;
+   }
+ 
+-  std::int32_t
+-  adjustedOffsetX(std::int32_t baseOffset, const Geometry& geometry, HorizontalAttachment attachment) noexcept {
+-    switch (attachment) {
+-    case HorizontalAttachment::Left:
+-      return baseOffset - geometry.bleed.left;
+-    case HorizontalAttachment::Right:
+-      return baseOffset + geometry.bleed.right;
+-    case HorizontalAttachment::Center:
+-      return baseOffset
+-          + static_cast<std::int32_t>(
+-                 std::lround(static_cast<float>(geometry.bleed.right - geometry.bleed.left) * 0.5F)
+-          );
+-    }
+-    return baseOffset;
+-  }
+-
+-  std::int32_t
+-  adjustedOffsetY(std::int32_t baseOffset, const Geometry& geometry, VerticalAttachment attachment) noexcept {
+-    switch (attachment) {
+-    case VerticalAttachment::Top:
+-      return baseOffset - geometry.bleed.up;
+-    case VerticalAttachment::Bottom:
+-      return baseOffset + geometry.bleed.down;
+-    case VerticalAttachment::Center:
+-      return baseOffset
+-          + static_cast<std::int32_t>(std::lround(static_cast<float>(geometry.bleed.down - geometry.bleed.up) * 0.5F));
+-    }
+-    return baseOffset;
+-  }
+-
+-  void applyToConfig(PopupSurfaceConfig& config, const Geometry& geometry, Attachment attachment) noexcept {
++  void applyToConfig(PopupSurfaceConfig& config, const Geometry& geometry) noexcept {
+     config.width = geometry.surfaceWidth;
+     config.height = geometry.surfaceHeight;
+-    config.offsetX = adjustedOffsetX(config.offsetX, geometry, attachment.horizontal);
+-    config.offsetY = adjustedOffsetY(config.offsetY, geometry, attachment.vertical);
++    const auto& bleed = geometry.bleed;
++    config.margins = {.left = bleed.left, .right = bleed.right, .up = bleed.up, .down = bleed.down};
++
++    // Compositors flip the anchor and gravity but not the offset, so a gap to the anchor
++    // goes into the anchor rect, where both sides have it.
++    if (config.anchor != config.gravity) {
++      return;
++    }
++    if (config.anchor == XDG_POSITIONER_ANCHOR_TOP || config.anchor == XDG_POSITIONER_ANCHOR_BOTTOM) {
++      const std::int32_t gap = std::abs(std::exchange(config.offsetY, 0));
++      config.anchorY -= gap;
++      config.anchorHeight += 2 * gap;
++    } else if (config.anchor == XDG_POSITIONER_ANCHOR_LEFT || config.anchor == XDG_POSITIONER_ANCHOR_RIGHT) {
++      const std::int32_t gap = std::abs(std::exchange(config.offsetX, 0));
++      config.anchorX -= gap;
++      config.anchorWidth += 2 * gap;
++    }
+   }
+ 
+   void setContentInputRegion(PopupSurface& surface, const Geometry& geometry) {
+@@ -97,7 +92,7 @@ namespace popup_chrome {
+ 
+   RectNode*
+   addShadow(Node& parent, const Geometry& geometry, const ShadowStyle& shadow, float radius, float backgroundOpacity) {
+-    if (!surface_shadow::enabled(true, shadow)) {
++    if (ui::glass::active(geometry.backing) || !surface_shadow::enabled(true, shadow)) {
+       return nullptr;
+     }
+ 
+@@ -116,13 +111,17 @@ namespace popup_chrome {
+     return static_cast<RectNode*>(parent.addChild(std::move(shadowNode)));
+   }
+ 
+-  Box* addCardBackground(Node& parent, const Geometry& geometry, float contentScale) {
++  void addCardBackground(Node& parent, const Geometry& geometry, const ShadowStyle& shadow, float contentScale) {
++    if (Style::popupShadowsEnabled()) {
++      addShadow(parent, geometry, shadow, Style::scaledRadius(design::radius::menu, contentScale));
++    }
++    ui::glass::setInk(parent, geometry.backing);
+     auto box = ui::box({});
+-    box->setCardStyle(contentScale, 1.0F, Style::popupBordersEnabled());
+-    box->setStyleRadius(Style::radiusLg, contentScale);
++    ui::glass::apply(*box, ui::glass::Role::Menu, geometry.backing);
++    box->setStyleRadius(design::radius::menu, contentScale);
+     box->setPosition(geometry.contentX(), geometry.contentY());
+     box->setFrameSize(geometry.contentWidth, geometry.contentHeight);
+-    return static_cast<Box*>(parent.addChild(std::move(box)));
++    parent.addChild(std::move(box));
+   }
+ 
+ } // namespace popup_chrome
+diff --git a/lib/ui/popup_chrome.h b/lib/ui/popup_chrome.h
+index e8c982958579cc78598f1729e784f53628d00069..211a43a4ff7adcbc11705b20f772f4e4c6ba4cb8 100644
+--- a/lib/ui/popup_chrome.h
++++ b/lib/ui/popup_chrome.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ui/glass.h"
+ #include "ui/surface_shadow.h"
+ 
+ #include <cstdint>
+@@ -13,24 +14,8 @@ struct PopupSurfaceConfig;
+ 
+ namespace popup_chrome {
+ 
+-  enum class HorizontalAttachment : std::uint8_t {
+-    Left,
+-    Center,
+-    Right,
+-  };
+-
+-  enum class VerticalAttachment : std::uint8_t {
+-    Top,
+-    Center,
+-    Bottom,
+-  };
+-
+-  struct Attachment {
+-    HorizontalAttachment horizontal = HorizontalAttachment::Center;
+-    VerticalAttachment vertical = VerticalAttachment::Top;
+-  };
+-
+   struct Geometry {
++    ui::glass::Backing backing = ui::glass::Backing::Layer;
+     surface_shadow::Bleed bleed{};
+     float contentWidth = 1.0F;
+     float contentHeight = 1.0F;
+@@ -45,21 +30,20 @@ namespace popup_chrome {
+   };
+ 
+   Geometry computeGeometry(
+-      float contentWidth, float contentHeight, const ShadowStyle& shadow, bool componentShadow = true
++      float contentWidth, float contentHeight, const ShadowStyle& shadow, bool componentShadow = true,
++      ui::glass::Backing backing = ui::glass::Backing::Layer
+   ) noexcept;
+-  std::int32_t
+-  adjustedOffsetX(std::int32_t baseOffset, const Geometry& geometry, HorizontalAttachment attachment) noexcept;
+-  std::int32_t
+-  adjustedOffsetY(std::int32_t baseOffset, const Geometry& geometry, VerticalAttachment attachment) noexcept;
+-
+-  void applyToConfig(PopupSurfaceConfig& config, const Geometry& geometry, Attachment attachment) noexcept;
++  // Sizes the surface for the geometry. The anchor and offset are those of the visible card;
++  // an offset away from the anchor is a gap and holds on either side of it.
++  void applyToConfig(PopupSurfaceConfig& config, const Geometry& geometry) noexcept;
+   void setContentInputRegion(PopupSurface& surface, const Geometry& geometry);
++  // The shell's own shadow. None on compositor glass, which casts its own.
+   RectNode* addShadow(
+       Node& parent, const Geometry& geometry, const ShadowStyle& shadow, float radius, float backgroundOpacity = 1.0F
+   );
+-  // Rounded popup card background at the fixed content rect. Hosts that scroll a
+-  // ContextMenuControl draw the card here so its corners stay pinned to the viewport
+-  // instead of scrolling away with the rows.
+-  Box* addCardBackground(Node& parent, const Geometry& geometry, float contentScale);
++  // The shell's menu shadow and the menu material at the fixed content rect. Hosts that
++  // scroll a ContextMenuControl draw the card here so its corners stay pinned to the
++  // viewport instead of scrolling away with the rows.
++  void addCardBackground(Node& parent, const Geometry& geometry, const ShadowStyle& shadow, float contentScale);
+ 
+ } // namespace popup_chrome
+diff --git a/lib/ui/popup_parent.h b/lib/ui/popup_parent.h
+index 87069390ae9b6c1ced8e37331f1dc6f2e65a35ed..abbd12b3151a247f082a550acf02c45a4cfdc27a 100644
+--- a/lib/ui/popup_parent.h
++++ b/lib/ui/popup_parent.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "ui/glass.h"
+ #include "wayland/popup_parent_attach.h"
+ 
+ #include <cstdint>
+diff --git a/lib/wayland/popup_surface.cpp b/lib/wayland/popup_surface.cpp
+index 4aff5ab5a00733b763d4f352e7a517399af57a20..f3cef1b91b7873a4dd1138de0815bf1ea935c5dc 100644
+--- a/lib/wayland/popup_surface.cpp
++++ b/lib/wayland/popup_surface.cpp
+@@ -22,7 +22,14 @@ namespace {
+       .repositioned = &PopupSurface::handlePopupRepositioned,
+   };
+ 
+-  xdg_positioner* createPositioner(xdg_wm_base* wmBase, const PopupSurfaceConfig& config) {
++  std::int32_t shapeExtent(std::uint32_t surfaceExtent, std::int32_t before, std::int32_t after) {
++    return std::max(1, static_cast<std::int32_t>(surfaceExtent) - before - after);
++  }
++
++  // Positioners work in window geometry, so the anchor moves by the parent's inset.
++  xdg_positioner* createPositioner(
++      xdg_wm_base* wmBase, const PopupSurfaceConfig& config, std::int32_t parentInsetX, std::int32_t parentInsetY
++  ) {
+     if (wmBase == nullptr) {
+       return nullptr;
+     }
+@@ -33,9 +40,13 @@ namespace {
+     }
+ 
+     xdg_positioner_set_size(
+-        positioner, static_cast<std::int32_t>(config.width), static_cast<std::int32_t>(config.height)
++        positioner, shapeExtent(config.width, config.margins.left, config.margins.right),
++        shapeExtent(config.height, config.margins.up, config.margins.down)
++    );
++    xdg_positioner_set_anchor_rect(
++        positioner, config.anchorX - parentInsetX, config.anchorY - parentInsetY, config.anchorWidth,
++        config.anchorHeight
+     );
+-    xdg_positioner_set_anchor_rect(positioner, config.anchorX, config.anchorY, config.anchorWidth, config.anchorHeight);
+     xdg_positioner_set_anchor(positioner, config.anchor);
+     xdg_positioner_set_gravity(positioner, config.gravity);
+     xdg_positioner_set_constraint_adjustment(positioner, config.constraintAdjustment);
+@@ -125,7 +136,7 @@ bool PopupSurface::initialize(const PopupParentAttach& attachToParent, wl_output
+   }
+   xdg_surface_add_listener(m_xdgSurface, &kXdgSurfaceListener, this);
+ 
+-  xdg_positioner* positioner = createPositioner(m_connection.xdgWmBase(), m_config);
++  xdg_positioner* positioner = createPositioner(m_connection.xdgWmBase(), m_config, m_parentInsetX, m_parentInsetY);
+   if (positioner == nullptr) {
+     destroyRoleObjects();
+     destroySurface();
+@@ -171,6 +182,35 @@ bool PopupSurface::initialize(const PopupParentAttach& attachToParent, wl_output
+ 
+ void PopupSurface::setDismissedCallback(std::function<void()> callback) { m_dismissedCallback = std::move(callback); }
+ 
++void PopupSurface::setWindowGeometry(
++    std::int32_t x, std::int32_t y, std::uint32_t surfaceWidth, std::uint32_t surfaceHeight
++) {
++  const PopupMargins& margins = m_config.margins;
++  // A surface that is all shape keeps the protocol's default.
++  if (margins == PopupMargins{} && m_ancestorInsetX == 0 && m_ancestorInsetY == 0) {
++    return;
++  }
++  xdg_surface_set_window_geometry(
++      m_xdgSurface, x, y, shapeExtent(surfaceWidth, margins.left, margins.right),
++      shapeExtent(surfaceHeight, margins.up, margins.down)
++  );
++}
++
++void PopupSurface::reposition() {
++  if (xdg_popup_get_version(m_popup) >= XDG_POPUP_REPOSITION_SINCE_VERSION) {
++    xdg_positioner* positioner = createPositioner(m_connection.xdgWmBase(), m_config, m_parentInsetX, m_parentInsetY);
++    if (positioner != nullptr) {
++      // Hyprland (0.57) shifts the area that popups must stay in by the pending geometry of the
++      // popup, and the popup by the geometry of every parent popup. Equal shifts cancel; the real
++      // geometry below replaces this one before any commit.
++      setWindowGeometry(m_ancestorInsetX, m_ancestorInsetY, m_config.width, m_config.height);
++      xdg_popup_reposition(m_popup, positioner, ++m_repositionToken);
++      xdg_positioner_destroy(positioner);
++    }
++  }
++  setWindowGeometry(m_config.margins.left, m_config.margins.up, m_config.width, m_config.height);
++}
++
+ bool PopupSurface::resize(std::uint32_t width, std::uint32_t height, bool commit) {
+   if (m_surface == nullptr || m_popup == nullptr) {
+     return false;
+@@ -195,13 +235,7 @@ bool PopupSurface::resize(std::uint32_t width, std::uint32_t height, bool commit
+   // compositor's reposition configure.
+   Surface::onConfigure(width, height);
+ 
+-  if (xdg_popup_get_version(m_popup) >= XDG_POPUP_REPOSITION_SINCE_VERSION) {
+-    xdg_positioner* positioner = createPositioner(m_connection.xdgWmBase(), m_config);
+-    if (positioner != nullptr) {
+-      xdg_popup_reposition(m_popup, positioner, ++m_repositionToken);
+-      xdg_positioner_destroy(positioner);
+-    }
+-  }
++  reposition();
+ 
+   if (commit) {
+     wl_surface_commit(m_surface);
+@@ -226,14 +260,9 @@ bool PopupSurface::repositionAnchor(const PopupSurfaceConfig& anchorConfig, bool
+   m_config.constraintAdjustment = anchorConfig.constraintAdjustment;
+   m_config.offsetX = anchorConfig.offsetX;
+   m_config.offsetY = anchorConfig.offsetY;
++  m_config.margins = anchorConfig.margins;
+ 
+-  if (xdg_popup_get_version(m_popup) >= XDG_POPUP_REPOSITION_SINCE_VERSION) {
+-    xdg_positioner* positioner = createPositioner(m_connection.xdgWmBase(), m_config);
+-    if (positioner != nullptr) {
+-      xdg_popup_reposition(m_popup, positioner, ++m_repositionToken);
+-      xdg_positioner_destroy(positioner);
+-    }
+-  }
++  reposition();
+ 
+   if (commit) {
+     wl_surface_commit(m_surface);
+@@ -248,6 +277,8 @@ void PopupSurface::handleXdgSurfaceConfigure(void* data, xdg_surface* surface, s
+ 
+   const std::uint32_t width = self->m_pendingWidth == 0 ? self->m_config.width : self->m_pendingWidth;
+   const std::uint32_t height = self->m_pendingHeight == 0 ? self->m_config.height : self->m_pendingHeight;
++  // Not before the first configure: until then Hyprland would position by it, see reposition().
++  self->setWindowGeometry(self->m_config.margins.left, self->m_config.margins.up, width, height);
+   self->Surface::onConfigure(std::max(1U, width), std::max(1U, height));
+ }
+ 
+@@ -255,13 +286,14 @@ void PopupSurface::handlePopupConfigure(
+     void* data, xdg_popup* /*popup*/, std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height
+ ) {
+   auto* self = static_cast<PopupSurface*>(data);
+-  self->m_configuredX = x;
+-  self->m_configuredY = y;
++  const PopupMargins& margins = self->m_config.margins;
++  self->m_configuredX = self->m_parentInsetX + x - margins.left;
++  self->m_configuredY = self->m_parentInsetY + y - margins.up;
+   if (width > 0) {
+-    self->m_pendingWidth = static_cast<std::uint32_t>(width);
++    self->m_pendingWidth = static_cast<std::uint32_t>(width + margins.left + margins.right);
+   }
+   if (height > 0) {
+-    self->m_pendingHeight = static_cast<std::uint32_t>(height);
++    self->m_pendingHeight = static_cast<std::uint32_t>(height + margins.up + margins.down);
+   }
+ }
+ 
+@@ -285,6 +317,15 @@ bool PopupSurface::initializeAsChild(xdg_surface* parentXdgSurface, wl_output* o
+     return false;
+   }
+ 
++  // The listener tells a parent popup from a toplevel.
++  if (wl_proxy_get_listener(reinterpret_cast<wl_proxy*>(parentXdgSurface)) == &kXdgSurfaceListener) {
++    const auto* parent = static_cast<const PopupSurface*>(xdg_surface_get_user_data(parentXdgSurface));
++    m_parentInsetX = parent->m_config.margins.left;
++    m_parentInsetY = parent->m_config.margins.up;
++    m_ancestorInsetX = parent->m_ancestorInsetX + m_parentInsetX;
++    m_ancestorInsetY = parent->m_ancestorInsetY + m_parentInsetY;
++  }
++
+   std::int32_t bufferScale = 1;
+   if (const auto* wlOutput = m_connection.findOutputByWl(output); wlOutput != nullptr) {
+     bufferScale = wlOutput->scale;
+@@ -316,7 +357,7 @@ bool PopupSurface::initializeAsChild(xdg_surface* parentXdgSurface, wl_output* o
+   }
+   xdg_surface_add_listener(m_xdgSurface, &kXdgSurfaceListener, this);
+ 
+-  xdg_positioner* positioner = createPositioner(m_connection.xdgWmBase(), m_config);
++  xdg_positioner* positioner = createPositioner(m_connection.xdgWmBase(), m_config, m_parentInsetX, m_parentInsetY);
+   if (positioner == nullptr) {
+     destroyRoleObjects();
+     destroySurface();
+@@ -355,6 +396,10 @@ bool PopupSurface::initializeAsChild(xdg_surface* parentXdgSurface, wl_output* o
+   }
+ 
+   setRunning(true);
++  // Hyprland places a child when it is created, before it can carry a geometry; see reposition().
++  if (m_ancestorInsetX != 0 || m_ancestorInsetY != 0) {
++    reposition();
++  }
+   return true;
+ }
+ 
+diff --git a/lib/wayland/popup_surface.h b/lib/wayland/popup_surface.h
+index 1065537fdbcdaa57e94ae762dd81cb5582ebf1eb..b1a7e58841b5eade266d6c444e2e25d9c0f44fdc 100644
+--- a/lib/wayland/popup_surface.h
++++ b/lib/wayland/popup_surface.h
+@@ -11,6 +11,16 @@ struct wl_output;
+ struct xdg_popup;
+ struct xdg_surface;
+ 
++struct PopupMargins {
++  std::int32_t left = 0;
++  std::int32_t right = 0;
++  std::int32_t up = 0;
++  std::int32_t down = 0;
++
++  bool operator==(const PopupMargins&) const = default;
++};
++
++// The anchor rect is in surface coordinates of the parent.
+ struct PopupSurfaceConfig {
+   std::int32_t anchorX = 0;
+   std::int32_t anchorY = 0;
+@@ -21,6 +31,9 @@ struct PopupSurfaceConfig {
+   std::int32_t parentHeight = 0;
+   std::uint32_t width = 1;
+   std::uint32_t height = 1;
++  // Transparent part of width and height around the visible shape. The compositor places,
++  // flips and slides the shape.
++  PopupMargins margins;
+   std::uint32_t anchor = 0;
+   std::uint32_t gravity = 0;
+   std::uint32_t constraintAdjustment = 0;
+@@ -51,6 +64,7 @@ public:
+   void setDismissedCallback(std::function<void()> callback);
+ 
+   xdg_surface* xdgSurface() const noexcept { return m_xdgSurface; }
++  // Origin of this surface in surface coordinates of the parent.
+   std::int32_t configuredX() const noexcept { return m_configuredX; }
+   std::int32_t configuredY() const noexcept { return m_configuredY; }
+ 
+@@ -63,6 +77,10 @@ public:
+ 
+ private:
+   void destroyRoleObjects();
++  // Declares the shape as the window geometry, with its origin at (x, y).
++  void setWindowGeometry(std::int32_t x, std::int32_t y, std::uint32_t surfaceWidth, std::uint32_t surfaceHeight);
++  // Asks for a new position from m_config and leaves the window geometry pending.
++  void reposition();
+   // Decide whether to take xdg_popup_grab vs. enroll in the active focus_grab
+   // host. Sets m_enrolledInGrabHost when we registered with the host.
+   void wireGrab();
+@@ -75,6 +93,12 @@ private:
+   std::uint32_t m_pendingWidth = 0;
+   std::uint32_t m_pendingHeight = 0;
+   std::uint32_t m_repositionToken = 0;
++  // Origin of the parent's shape in the parent's surface; zero unless the parent is a popup.
++  std::int32_t m_parentInsetX = 0;
++  std::int32_t m_parentInsetY = 0;
++  // The same, summed over every parent popup.
++  std::int32_t m_ancestorInsetX = 0;
++  std::int32_t m_ancestorInsetY = 0;
+   std::int32_t m_configuredX = 0;
+   std::int32_t m_configuredY = 0;
+   bool m_enrolledInGrabHost = false;
+diff --git a/lib/wayland/surface.cpp b/lib/wayland/surface.cpp
+index 488253e043b3aad52084a33928cd3e0e69b8bdf6..bcf91b50c0f14bed862522af3f0c3a6b363db044 100644
+--- a/lib/wayland/surface.cpp
++++ b/lib/wayland/surface.cpp
+@@ -824,6 +824,35 @@ std::vector<InputRect> Surface::tessellateRoundedRect(
+   return out;
+ }
+ 
++std::vector<InputRect> Surface::tessellateNodeShape(const Node& node, const RoundedRectStyle& style) {
++  if (!node.visible() || node.width() <= 0.0F || node.height() <= 0.0F) {
++    return {};
++  }
++
++  float left, top, right, bottom;
++  Node::transformedBounds(&node, left, top, right, bottom);
++  const float scaleX = (right - left) / node.width();
++  const float scaleY = (bottom - top) / node.height();
++  const float radiusScale = std::min(scaleX, scaleY);
++  const RectInsets inset{
++      style.logicalInset.left * scaleX,
++      style.logicalInset.top * scaleY,
++      style.logicalInset.right * scaleX,
++      style.logicalInset.bottom * scaleY,
++  };
++  const Radii radii{
++      style.radius.tl * radiusScale,
++      style.radius.tr * radiusScale,
++      style.radius.br * radiusScale,
++      style.radius.bl * radiusScale,
++  };
++  const int x = static_cast<int>(std::lround(left + inset.left));
++  const int y = static_cast<int>(std::lround(top + inset.top));
++  const int w = static_cast<int>(std::lround(right - inset.right)) - x;
++  const int h = static_cast<int>(std::lround(bottom - inset.bottom)) - y;
++  return tessellateShape(x, y, w, h, style.corners, inset, radii);
++}
++
+ std::vector<InputRect> Surface::tessellateShape(
+     int x, int y, int w, int h, const CornerShapes& corners, const RectInsets& logicalInset, const Radii& radii,
+     int stripPx
+diff --git a/lib/wayland/surface.h b/lib/wayland/surface.h
+index 95585b27fd2c3c1e00a84a3584408389d11a8af5..0403c526a7557ed31dfcf7e3f24c951c902ad0f5 100644
+--- a/lib/wayland/surface.h
++++ b/lib/wayland/surface.h
+@@ -113,6 +113,9 @@ public:
+       int x, int y, int w, int h, const CornerShapes& corners, const RectInsets& logicalInset, const Radii& radii,
+       int stripPx = 1
+   );
++  // Use the painted style and scene bounds of an axis-aligned background
++  // with a uniform positive scale.
++  static std::vector<InputRect> tessellateNodeShape(const Node& node, const RoundedRectStyle& style);
+   // Tessellates a rounded rectangle rotated by `rotationRad` around its center
+   // (`centerX`, `centerY`) into axis-aligned horizontal strips. When `rotationRad`
+   // is zero this reduces to a plain tessellateRoundedRect call.
+diff --git a/lib/wayland/wayland_seat.cpp b/lib/wayland/wayland_seat.cpp
+index 9c1aa42c55a8d6413102527df429a32e98f394ff..8b043fdba0390dcc03b2dbe945616889bc9a2c9a 100644
+--- a/lib/wayland/wayland_seat.cpp
++++ b/lib/wayland/wayland_seat.cpp
+@@ -1,5 +1,6 @@
+ #include "wayland/wayland_seat.h"
+ 
++#include "core/deferred_call.h"
+ #include "core/input/shortcut_keysym.h"
+ #include "core/log.h"
+ #include "cursor-shape-v1-client-protocol.h"
+@@ -11,6 +12,7 @@
+ #include <linux/input-event-codes.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
++#include <utility>
+ #include <xkbcommon/xkbcommon-compose.h>
+ #include <xkbcommon/xkbcommon-names.h>
+ #include <xkbcommon/xkbcommon.h>
+@@ -291,6 +293,7 @@ void WaylandSeat::handlePointerEnter(
+   self->m_lastPointerX = wl_fixed_to_double(sx);
+   self->m_lastPointerY = wl_fixed_to_double(sy);
+   self->m_hasPointerPosition = true;
++  self->m_pointerJustEntered = true;
+   self->m_pendingPointerEvents.push_back(
+       PointerEvent{
+           .type = PointerEvent::Type::Enter,
+@@ -343,6 +346,25 @@ void WaylandSeat::handlePointerMotion(
+           .time = time,
+       }
+   );
++  if (std::exchange(self->m_pointerJustEntered, false)) {
++    self->deliverUnframedEvents();
++  }
++}
++
++void WaylandSeat::deliverUnframedEvents() {
++  DeferredCall::callLater([this, lifetime = std::weak_ptr<int>(m_lifetime)] {
++    if (lifetime.expired() || m_pendingPointerEvents.empty()) {
++      return;
++    }
++    // An axis event needs all parts of its frame, also those that come before it.
++    if (m_pendingAxisSource == 0
++        && std::ranges::none_of(m_pendingAxisDetents, &AxisDetent::valid)
++        && std::ranges::none_of(m_pendingPointerEvents, [](const PointerEvent& event) {
++             return event.type == PointerEvent::Type::Axis;
++           })) {
++      handlePointerFrame(this, m_pointer);
++    }
++  });
+ }
+ 
+ void WaylandSeat::handlePointerButton(
+@@ -367,6 +389,9 @@ void WaylandSeat::handlePointerButton(
+           .pressed = (state == WL_POINTER_BUTTON_STATE_PRESSED),
+       }
+   );
++  if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
++    self->deliverUnframedEvents();
++  }
+ }
+ 
+ void WaylandSeat::handlePointerAxis(
+diff --git a/lib/wayland/wayland_seat.h b/lib/wayland/wayland_seat.h
+index 817bfaffa673a5c28d6fdfc4cccb60e890615913..99121e13187b58db41047a4714811c9fbfd30cd3 100644
+--- a/lib/wayland/wayland_seat.h
++++ b/lib/wayland/wayland_seat.h
+@@ -7,6 +7,7 @@
+ #include <cstdint>
+ #include <functional>
+ #include <limits>
++#include <memory>
+ #include <string>
+ #include <vector>
+ 
+@@ -169,6 +170,9 @@ public:
+ 
+ private:
+   void bumpUserActivity() noexcept;
++  // Hyprland ends no frame after some events of its own: the motion that corrects the position on a surface that
++  // takes the pointer, and the release when a focus grab goes. They would wait for the next real event.
++  void deliverUnframedEvents();
+ 
+   using SteadyClock = std::chrono::steady_clock;
+ 
+@@ -178,6 +182,8 @@ private:
+   wp_cursor_shape_device_v1* m_cursorShapeDevice = nullptr;
+   PointerEventCallback m_pointerEventCallback;
+   std::vector<PointerEvent> m_pendingPointerEvents;
++  bool m_pointerJustEntered = false;
++  std::shared_ptr<int> m_lifetime = std::make_shared<int>(0);
+   std::uint32_t m_pendingAxisSource = 0;
+   // Detent info for an axis, received ahead of the axis event it belongs to.
+   struct AxisDetent {
+diff --git a/src/capture/toolbar_layer.h b/src/capture/toolbar_layer.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a61c4abaaf1b2ecf96c87b4261504782669f7360
+--- /dev/null
++++ b/src/capture/toolbar_layer.h
+@@ -0,0 +1,147 @@
++#pragma once
++
++#include "core/input/key_symbols.h"
++#include "core/input/keybind_matcher.h"
++#include "render/render_context.h"
++#include "render/scene/input_dispatcher.h"
++#include "render/scene/node.h"
++#include "shell/wayland/layer_surface.h"
++#include "wayland/wayland_connection.h"
++#include "wayland/wayland_seat.h"
++
++#include <cstdint>
++#include <functional>
++#include <memory>
++#include <utility>
++
++namespace capture {
++
++  // The surface for a capture overlay's floating toolbars. The overlay paints a scrim and
++  // sometimes a frozen image, and glass must not share a layer with either. It covers the
++  // same output in the same coordinates and takes no input of its own: the overlay keeps the
++  // pointer and the keyboard and passes on what falls on a toolbar.
++  class ToolbarLayer {
++  public:
++    ~ToolbarLayer() { reset(); }
++
++    // Call after initializing the overlay surface, so that this one stacks above it.
++    // `layout` runs before a frame in which a toolbar's size may have changed.
++    bool create(
++        WaylandConnection& wayland, RenderContext* renderContext, const WaylandOutput& output,
++        std::function<void(Renderer&)> layout = {}
++    ) {
++      m_surface = std::make_unique<LayerSurface>(
++          wayland,
++          LayerSurfaceConfig{
++              .nameSpace = "noctalia-capture-toolbar",
++              .layer = LayerShellLayer::Overlay,
++              .anchor =
++                  LayerShellAnchor::Top | LayerShellAnchor::Bottom | LayerShellAnchor::Left | LayerShellAnchor::Right,
++              .width = 0,
++              .height = 0,
++              .exclusiveZone = -1,
++              .keyboard = LayerShellKeyboard::None,
++              .defaultWidth = static_cast<std::uint32_t>(output.logicalWidth),
++              .defaultHeight = static_cast<std::uint32_t>(output.logicalHeight),
++          }
++      );
++      m_surface->setRenderContext(renderContext);
++      m_surface->setClickThrough(true);
++      m_surface->setPrepareFrameCallback([this, renderContext,
++                                          layout = std::move(layout)](bool /*needsUpdate*/, bool needsLayout) {
++        if (needsLayout && layout && m_root != nullptr && renderContext->makeCurrent(m_surface->renderTarget())) {
++          layout(m_surface->renderTarget().renderer());
++        }
++      });
++      m_input.setCursorShapeCallback([&wayland](std::uint32_t serial, std::uint32_t shape) {
++        wayland.setCursorShape(serial, shape);
++      });
++      return m_surface->initialize(output.output);
++    }
++
++    void reset() {
++      setScene(nullptr);
++      m_surface.reset();
++    }
++
++    void setScene(std::unique_ptr<Node> root) {
++      m_input.setSceneRoot(nullptr);
++      if (m_surface != nullptr) {
++        m_surface->setSceneRoot(nullptr);
++      }
++      m_root = std::move(root);
++      if (m_root == nullptr || m_surface == nullptr) {
++        return;
++      }
++      m_surface->setSceneRoot(m_root.get());
++      m_input.setSceneRoot(m_root.get());
++      m_surface->requestRedraw();
++    }
++
++    // Changes made while the overlay prepares its frame do not redraw this surface by themselves.
++    void repaint() {
++      if (m_surface != nullptr && m_root != nullptr && (m_root->paintDirty() || m_root->layoutDirty())) {
++        m_surface->requestRedraw();
++      }
++    }
++
++    // The scene that gets a pointer event at (x, y): a pressed one keeps it, then a toolbar
++    // under the pointer, else the overlay's.
++    InputDispatcher& pointerTarget(InputDispatcher& overlay, float x, float y, std::uint32_t serial) {
++      InputDispatcher& current = m_hasPointer ? m_input : overlay;
++      if (current.pointerCaptured()) {
++        return current;
++      }
++      // Any part of a card counts, so a press between two buttons does not reach the overlay.
++      const Node* hit = m_root != nullptr ? Node::hitTest(m_root.get(), x, y) : nullptr;
++      const bool onToolbar = hit != nullptr && hit != m_root.get();
++      if (onToolbar == m_hasPointer) {
++        return current;
++      }
++      current.pointerLeave();
++      m_hasPointer = onToolbar;
++      InputDispatcher& next = onToolbar ? m_input : overlay;
++      next.pointerEnter(x, y, serial);
++      return next;
++    }
++
++    void pointerLeave(InputDispatcher& overlay) {
++      (m_hasPointer ? m_input : overlay).pointerLeave();
++      m_hasPointer = false;
++    }
++
++    // Tab walks through the toolbar; the control it stops at then has Return, Space and the
++    // arrow keys until Escape. True when the key was used.
++    bool keyEvent(const KeyboardEvent& event) {
++      const bool tab = KeybindMatcher::matches(KeybindAction::TabNext, event.sym, event.modifiers)
++          || KeybindMatcher::matches(KeybindAction::TabPrevious, event.sym, event.modifiers);
++      if (m_root == nullptr || (!tab && m_input.focusedArea() == nullptr)) {
++        return false;
++      }
++      if (KeybindMatcher::matches(KeybindAction::Cancel, event.sym, event.modifiers)) {
++        m_input.setFocus(nullptr);
++      } else if (tab || KeySymbol::isEnterOrSpace(event.sym) || isArrow(event.sym)) {
++        m_input.keyEvent(event.sym, event.utf32, event.modifiers, event.pressed, event.preedit);
++      } else {
++        return false;
++      }
++      repaint();
++      return true;
++    }
++
++    [[nodiscard]] InputDispatcher& input() noexcept { return m_input; }
++    [[nodiscard]] const InputDispatcher& input() const noexcept { return m_input; }
++    [[nodiscard]] LayerSurface* surface() const noexcept { return m_surface.get(); }
++
++  private:
++    static bool isArrow(std::uint32_t sym) {
++      return KeySymbol::isLeft(sym) || KeySymbol::isRight(sym) || KeySymbol::isUp(sym) || KeySymbol::isDown(sym);
++    }
++
++    std::unique_ptr<LayerSurface> m_surface;
++    std::unique_ptr<Node> m_root;
++    InputDispatcher m_input;
++    bool m_hasPointer = false;
++  };
++
++} // namespace capture
+diff --git a/src/shell/panel/panel_surface_style.h b/src/shell/panel/panel_surface_style.h
+index 69d39b5446bfe11adc62d8035e02d01020e64ef7..69725c46a39da6a240e9d210a96e83ed21907162 100644
+--- a/src/shell/panel/panel_surface_style.h
++++ b/src/shell/panel/panel_surface_style.h
+@@ -2,6 +2,9 @@
+ 
+ #include "config/config_service.h"
+ #include "config/config_types.h"
++#include "shell/panel/panel.h"
++#include "ui/controls/box.h"
++#include "ui/glass.h"
+ #include "ui/palette.h"
+ #include "ui/surface_shadow.h"
+ 
+@@ -16,7 +19,13 @@ namespace shell::panel_surface {
+   // so a surface sized to the bleed alone clips its own outermost falloff row.
+   inline constexpr std::int32_t kShadowSafetyPadding = 2;
+ 
+-  inline surface_shadow::Bleed bleed(bool hasDecoration, const ShadowStyle& shadow) noexcept {
++  // Transparent margin around the panel body for the shadow, whoever draws it.
++  inline surface_shadow::Bleed bleed(const Panel& panel, const ShadowStyle& shadow) noexcept {
++    if (ui::glass::active()) {
++      const auto room = ui::glass::room(panel.glassRole());
++      return {.left = room.left, .right = room.right, .up = room.up, .down = room.down};
++    }
++    const bool hasDecoration = panel.hasDecoration();
+     auto out = surface_shadow::bleed(hasDecoration, shadow);
+     if (surface_shadow::enabled(hasDecoration, shadow)) {
+       out.left += kShadowSafetyPadding;
+@@ -27,6 +36,17 @@ namespace shell::panel_surface {
+     return out;
+   }
+ 
++  // The compositor centers a surface on an axis with no anchored edge. Equal bleed on both
++  // sides keeps the panel body, not the shadow, in the center.
++  inline void balanceCenteredAxes(surface_shadow::Bleed& bleed, std::uint32_t anchor) noexcept {
++    if ((anchor & (LayerShellAnchor::Left | LayerShellAnchor::Right)) == 0) {
++      bleed.left = bleed.right = std::max(bleed.left, bleed.right);
++    }
++    if ((anchor & (LayerShellAnchor::Top | LayerShellAnchor::Bottom)) == 0) {
++      bleed.up = bleed.down = std::max(bleed.up, bleed.down);
++    }
++  }
++
+   inline std::uint32_t surfaceExtent(std::uint32_t contentSize, std::int32_t before, std::int32_t after) noexcept {
+     const auto total =
+         static_cast<std::int64_t>(contentSize) + static_cast<std::int64_t>(before) + static_cast<std::int64_t>(after);
+@@ -40,29 +60,36 @@ namespace shell::panel_surface {
+     return std::max(0.1F, configService->config().accessibility.uiScale);
+   }
+ 
++  // Opacity of a detached panel without compositor glass.
+   inline float backgroundOpacity(const ConfigService* configService) noexcept {
+-    const auto mode =
+-        configService != nullptr ? configService->config().shell.panel.transparencyMode : PanelTransparencyMode::Solid;
+-    return detachedPanelBackgroundOpacityForTransparencyMode(mode);
++    return detachedPanelBackgroundOpacityForTransparencyMode(
++        configService != nullptr ? configService->config().shell.panel.transparencyMode : PanelTransparencyMode::Solid
++    );
+   }
+ 
+-  inline ColorSpec borderColor(const ConfigService* configService, float panelBackgroundOpacity) noexcept {
+-    const ColorSpec spec = configService != nullptr ? configService->config().shell.panel.borderColor
+-                                                    : colorSpecFromRole(ColorRole::OutlineVariant);
+-    return scaleAlpha(spec, panelBackgroundOpacity);
+-  }
+-
+-  inline float borderWidth(const ConfigService* configService) noexcept {
+-    if (configService == nullptr) {
+-      return Style::borderWidth;
++  // Paints the panel surface. Opacity and border apply only without compositor glass.
++  inline void paint(Box& background, const ConfigService* configService, float opacity, bool bordered) {
++    if (ui::glass::active()) {
++      ui::glass::apply(background, ui::glass::Role::Panel);
++      return;
++    }
++    background.setFill(colorSpecFromRole(ColorRole::Surface, opacity));
++    if (bordered && configService != nullptr && configService->config().shell.panel.borders) {
++      const auto& panel = configService->config().shell.panel;
++      background.setBorder(scaleAlpha(panel.borderColor, opacity), std::max(0.0F, panel.borderWidth));
++    } else {
++      background.clearBorder();
+     }
+-    return std::max(0.0F, configService->config().shell.panel.borderWidth);
+   }
+ 
+-  inline float cardOpacity(const ConfigService* configService, float panelBackgroundOpacity) noexcept {
+-    const auto mode =
+-        configService != nullptr ? configService->config().shell.panel.transparencyMode : PanelTransparencyMode::Solid;
+-    return panelCardOpacityForTransparencyMode(mode, panelBackgroundOpacity);
++  // Styles the shell's own shadow, which compositor glass replaces.
++  inline void
++  paintShadow(Box& shadow, const ConfigService* configService, float opacity, const surface_shadow::Shape& shape) {
++    const bool visible = !ui::glass::active() && configService != nullptr && configService->config().shell.panel.shadow;
++    shadow.setVisible(visible);
++    if (visible) {
++      shadow.setStyle(surface_shadow::style(configService->config().shell.shadow, opacity, shape));
++    }
+   }
+ 
+ } // namespace shell::panel_surface

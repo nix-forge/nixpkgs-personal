@@ -1,0 +1,1645 @@
+diff --git a/README.md b/README.md
+index cb7fb83c0344..883b92b2f91e 100644
+--- a/README.md
++++ b/README.md
+@@ -511,6 +511,15 @@ hg.material("menu", {
+ hg.layer("my-panel", { material = "menu", mask = 0.3, popups = { material = "menu", mask = 0.3 } })
+ ```
+ 
++An application whose style sheet you control can paint the same key:
++
++```lua
++hg.window("org\\.gnome\\.Nautilus", {
++    material = "sidebar", inactive = "sidebar-inactive", -- behind the window itself
++    popups = { material = "menu", mask = 0.3 },          -- its menus and popovers
++})
++```
++
+ Every setting, and how to paint for it: [docs/materials.md](docs/materials.md).
+ 
+ #### Layer options
+diff --git a/docs/materials.md b/docs/materials.md
+index 440cdcfdca3a..87a27c22f1a9 100644
+--- a/docs/materials.md
++++ b/docs/materials.md
+@@ -1,6 +1,6 @@
+ # Materials
+ 
+-Reference for `hg.material()`. A first example is in the [README](../README.md#materials).
++Reference for `hg.material()` and `hg.window()`. A first example is in the [README](../README.md#materials).
+ 
+ A preset styles whatever an app happens to draw. A material needs an app that paints for it, and in return gives the same glass on every surface: the edge is as strong over an empty panel as over a full one, and no fill has to be tuned against it.
+ 
+@@ -8,6 +8,7 @@ A preset styles whatever an app happens to draw. A material needs an app that pa
+ 
+ - Paint every glass shape in black at one alpha, the `mask` of `hg.layer()`: `rgba(0, 0, 0, 0.3)` by default. The black is a key and never shows
+ - Paint text, icons and fills over it as usual. They keep their exact colors, and the glass shows through a translucent one by the right amount
++- Give a fill that reaches the edge the same outline as the black under it. The material draws the edge again from that outline, without the steps of the app's own antialiasing
+ - Several shapes in one surface each get their own edge and shadow
+ - Leave transparent room around a shape for its outline and shadow: about `shadow_blur_px` plus `shadow_y_px`. The shadow is cut at the surface's edge
+ - Paint no border, shadow or tint of your own, and nothing else translucent where there should be no glass: it would be taken for a shape
+@@ -45,6 +46,25 @@ On a shape thinner than the lens, `lens_band_px` stops at the middle and `lens_s
+ - Material glass always follows what is behind it, at most `layers.live_resample_fps` times a second. While nothing changes there it costs nothing
+ - X-ray and the adaptive options do not apply
+ 
++## Application windows
++
++`hg.window(class, settings)` is for applications that paint the key from their own style sheet. `class` is a regular expression for the whole window class. The first call that matches a window is the only one it gets, so put exceptions first and `".*"` last; an empty table leaves an application out.
++
++| Setting | Default | Description |
++|---|---|---|
++| `material` | none | Behind the window itself, wherever it is translucent |
++| `inactive` | `material` | The same while another window has the focus |
++| `mask` | `0.3` | Alpha of the black the window paints there |
++| `popups.material`, `popups.mask` | none, `0.3` | For the window's menus, popovers and tooltips |
++
++- It works with `enabled = false`, and does not need `layers.enabled`
++- Behind a window there is only the tone and the diffusion: no lens, rim, glow, outline or shadow, because the edge is the window's own
++- A window that declares itself opaque gets none, and costs nothing
++- `popups` covers popups that the application opens as such (`xdg_popup`). Some toolkits draw lists and hints in a subsurface of the window; those have to stay opaque
++- A popup is drawn inside its own surface: a subsurface that reaches beyond it is cut there
++- A window shared on its own, without its monitor, shows the key as it is painted
++- A soft shadow in black is translucent black too, and reads as glass. Make it transparent, but keep its size: the material's own shadow needs that room
++
+ ## Cost
+ 
+ Two blur passes on a reduced copy of the backdrop when it changes, four with `far_px`, and one pass per redraw. When the app redraws a surface, its outline is searched for again around what changed. Each layer keeps its diffused backdrop, a few MB for a large panel.
+diff --git a/src/BackgroundDamageObserver.cpp b/src/BackgroundDamageObserver.cpp
+index 3df911b0417c..aa7fc69ff734 100644
+--- a/src/BackgroundDamageObserver.cpp
++++ b/src/BackgroundDamageObserver.cpp
+@@ -6,10 +6,12 @@
+ #include "Globals.hpp"
+ #include "WindowGeometry.hpp"
+ 
++#include <hyprland/src/desktop/state/ViewState.hpp>
+ #include <hyprland/src/desktop/view/LayerSurface.hpp>
+ #include <hyprland/src/desktop/view/WLSurface.hpp>
+ #include <hyprland/src/desktop/view/window/Window.hpp>
+ #include <hyprland/src/event/EventBus.hpp>
++#include <hyprland/src/protocols/LayerShell.hpp>
+ #include <hyprland/src/protocols/XDGShell.hpp>
+ #include <hyprland/src/protocols/core/Compositor.hpp>
+ #include <hyprland/src/protocols/core/Subcompositor.hpp>
+@@ -29,6 +31,11 @@ namespace {
+         return g_pGlobalState && !g_pGlobalState->observerListeners.empty();
+     }
+ 
++    // hg.window() glass for popups, which does not depend on layers:enabled.
++    bool windowPopupsConfigured() {
++        return std::ranges::any_of(g_pGlobalState->windowGlass, [](const auto& rule) { return rule.popups.material.has_value(); });
++    }
++
+     // Root of the tree this surface belongs to: the window/layer/lock-screen root
+     // surface, or the topmost popup of a layer-owned popup chain. Mirrors how
+     // Hyprland propagates the T1 owner down subsurface and popup chains.
+@@ -79,6 +86,37 @@ namespace {
+         return layer && own && layer->m_layer > own->m_layer;
+     }
+ 
++    // Hyprland draws the ordinary windows, then special workspaces, then pinned windows.
++    int drawOrder(const PHLWINDOW& window) {
++        if (window->m_state & WINDOW_STATE_PINNED)
++            return 2;
++        return window->m_workspace && window->m_workspace->type() == Workspace::eWorkspaceType::SPECIAL ? 1 : 0;
++    }
++
++    // Drawn once the pane of `own` is: layers over the windows, every layer's popups, and the windows
++    // Hyprland keeps above it. Tiled windows change places with the focus, so those count as behind.
++    bool drawnAfterWindow(const SP<CWLSurfaceResource>& resource, const PHLWINDOW& committing, const PHLWINDOW& own) {
++        if (!committing) {
++            const auto root  = ownerRootSurface(resource);
++            const auto view  = root ? CWLSurface::fromResource(root) : nullptr;
++            const auto layer = view && view->view() ? CLayerSurface::fromView(view->view()) : nullptr;
++            return !layer || layer->m_layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP;
++        }
++        if (drawOrder(committing) != drawOrder(own))
++            return drawOrder(committing) > drawOrder(own);
++        if (committing->isFloating() != own->isFloating())
++            return committing->isFloating();
++        if (!own->isFloating())
++            return false;
++        for (const auto& window : Desktop::viewState()->windows()) {
++            if (window == committing)
++                return false;
++            if (window == own)
++                return true;
++        }
++        return false;
++    }
++
+     // Window owning this surface's tree; null for layers and layer-owned popups.
+     PHLWINDOW ownerWindow(const PHLWINDOW& viewWindow, const SP<CWLSurfaceResource>& resource) {
+         if (viewWindow)
+@@ -187,7 +225,7 @@ namespace {
+         // Two independent sides can want this observer armed: layers (tracked
+         // surfaces + layers:enabled) and windows (any decoration + windows:live_resample).
+         // Early-out only when *neither* side has anything to gain from this commit.
+-        const bool layersTracked  = config.layersEnabled && **config.layersEnabled && !g_pGlobalState->layerSurfaces.empty();
++        const bool layersTracked  = ((config.layersEnabled && **config.layersEnabled) || windowPopupsConfigured()) && !g_pGlobalState->layerSurfaces.empty();
+         const bool windowsTracked = config.windowsLiveResample && **config.windowsLiveResample && !g_pGlobalState->decorations.empty();
+         if (!layersTracked && !windowsTracked)
+             return;
+@@ -243,8 +281,7 @@ namespace {
+         const CBox damagedBox = damage.getExtents();
+ 
+         for (const auto& [_, state] : g_pGlobalState->layerSurfaces) {
+-            const auto layer = state->getLayerSurface();
+-            if (!layer || !layer->mapped())
++            if (!state->ownerMapped())
+                 continue;
+ 
+             if (!state->liveResampleEnabled())
+@@ -253,7 +290,7 @@ namespace {
+             // PROTOCOL_REGION: a commit overlapping only the non-region part of the
+             // layer can't affect the glass sample, so test against the region's own
+             // bounding box instead of the whole layer. ALPHA_THRESHOLD/NONE unchanged.
+-            const auto  monitor  = layer->m_monitor.lock();
++            const auto  monitor  = state->ownerMonitor();
+             const float monScale = monitor ? monitor->m_scale : 1.0f;
+             CBox sampleBox;
+             if (state->resolveMaskSource() == CGlassLayerSurface::EMaskSource::PROTOCOL_REGION) {
+@@ -306,10 +343,13 @@ namespace {
+                 if (!window || window == committingWindow)
+                     continue;
+ 
+-                const auto paddedBox = WindowGeometry::computePaddedGlobalBox(window, GlassRenderer::SAMPLE_PADDING_PX);
++                const auto paddedBox = WindowGeometry::computePaddedGlobalBox(window, decoration->samplePadding(window->m_monitor.lock()));
+                 if (!paddedBox || !paddedBox->overlaps(damagedBox))
+                     continue;
+ 
++                if (decoration->paneMaterial() && drawnAfterWindow(resource, committingWindow, window))
++                    continue;
++
+                 decoration->markBackgroundDirty();
+             }
+         }
+@@ -427,7 +467,7 @@ void BackgroundDamageObserver::refreshEnabled() {
+     // layers, windows live-resample or self-sample wanting invalidation is
+     // reason enough to arm the observer, independent of the other two.
+     const auto& config = g_pGlobalState->config;
+-    const bool layersWant  = config.layersEnabled && **config.layersEnabled;
++    const bool layersWant  = (config.layersEnabled && **config.layersEnabled) || windowPopupsConfigured();
+     const bool windowsWant = config.windowsLiveResample && **config.windowsLiveResample;
+     setEnabled(layersWant || windowsWant || g_pGlobalState->selfSampleConfigured);
+ }
+diff --git a/src/GlassDecoration.cpp b/src/GlassDecoration.cpp
+index 011c4c8d1f76..649f57471543 100644
+--- a/src/GlassDecoration.cpp
++++ b/src/GlassDecoration.cpp
+@@ -14,12 +14,14 @@
+ #include <algorithm>
+ #include <GLES3/gl32.h>
+ #include <hyprland/src/desktop/view/window/Window.hpp>
++#include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
+ #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+ #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
+ #include <hyprland/src/desktop/state/FocusState.hpp>
+ #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+ #include <hyprland/src/render/OpenGL.hpp>
+ #include <hyprland/src/render/Renderer.hpp>
++#include <hyprland/src/state/MonitorState.hpp>
+ 
+ CGlassDecoration::CGlassDecoration(PHLWINDOW window)
+     : IHyprWindowDecoration(window), m_window(window) {
+@@ -76,6 +78,46 @@ void CGlassDecoration::onFullscreenStateChanged() {
+     damageEntire();
+ }
+ 
++const SWindowGlassSettings* CGlassDecoration::windowSettings() const {
++    const auto& rules  = g_pGlobalState->windowGlass;
++    const auto  window = m_window.lock();
++    if (rules.empty() || !window)
++        return nullptr;
++
++    const auto& windowClass = window->metadata().appID();
++    if (m_ruleGeneration != g_pGlobalState->windowGlassGeneration || m_ruleClass != windowClass) {
++        const auto match = std::ranges::find_if(rules, [&](const auto& rule) { return std::regex_match(windowClass, rule.matcher); });
++        m_rule           = match == rules.end() ? std::nullopt : std::optional<size_t>(match - rules.begin());
++        m_ruleGeneration = g_pGlobalState->windowGlassGeneration;
++        m_ruleClass      = windowClass;
++    }
++    return m_rule ? &rules[*m_rule] : nullptr;
++}
++
++static bool isFocusedWindow(const PHLWINDOW& window) {
++    const auto focus = Desktop::focusState();
++    return focus && focus->window() == window;
++}
++
++const Material::SMaterial* CGlassDecoration::paneMaterial() const {
++    const auto* settings = windowSettings();
++    if (!settings || !settings->material)
++        return nullptr;
++
++    const auto window = m_window.lock();
++    if (!window || window->presentation().opaque())
++        return nullptr;
++
++    const auto& materials = g_pGlobalState->materials;
++    const auto  entry     = materials.find(settings->inactive && !isFocusedWindow(window) ? *settings->inactive : *settings->material);
++    return entry == materials.end() ? nullptr : &entry->second;
++}
++
++int CGlassDecoration::samplePadding(const PHLMONITOR& monitor) const {
++    const auto* material = paneMaterial();
++    return material ? Material::CGlass::samplePadding(*material, monitor ? monitor->m_scale : 1.0f) : GlassRenderer::SAMPLE_PADDING_PX;
++}
++
+ static float selfSampleFor(const SResolveContext& ctx) {
+     return std::clamp(resolvePresetFloat(ctx, &SPresetValues::selfSample, &SOverridableConfig::selfSample), 0.0f, 1.0f);
+ }
+@@ -139,8 +181,9 @@ void CGlassDecoration::damageFrost() {
+ 
+ void CGlassDecoration::onActiveWindowChanged(const PHLWINDOW& activeWindow) {
+     // A closing last window is announced as active with focus already cleared.
+-    const auto focus  = Desktop::focusState();
+-    const bool active = activeWindow && ownsWindow(activeWindow) && focus && focus->window() == activeWindow;
++    const bool active = activeWindow && ownsWindow(activeWindow) && isFocusedWindow(activeWindow);
++    if (!m_panes.empty() && active != m_paneActive)
++        damageFocusLight();
+     if (active == m_focusLightTarget)
+         return;
+ 
+@@ -332,6 +375,18 @@ void CGlassDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, flo
+ 
+     foldRenderFingerprint(ctx, monitor, alpha);
+ 
++    if (paneMaterial()) {
++        m_lastSelfSample         = 0.0f;
++        m_lastFocusLightStrength = 0.0f;
++        updateNoBlurProp(true);
++        // Of a closing window's snapshot too: renderPane() then shows the backdrop it last had.
++        if (ctx.m_renderingSnapshot || !RenderGuards::isForeignRender(ctx))
++            queueGlassPass(ctx, alpha, false);
++        damageDuringWorkspaceSlide();
++        return;
++    }
++    m_panes.clear();
++
+     const auto enabledResolution = resolveEnabled();
+     const bool enabled = enabledResolution == EEnabledResolution::Enabled;
+     updateNoBlurProp(enabled);
+@@ -363,9 +418,13 @@ void CGlassDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR monitor, flo
+ 
+     queueGlassPass(ctx, alpha, xray);
+ 
+-    // A slide translates the scene under us without any geometry change, and
+-    // Hyprland's per-tick window damage carries none of our sampling padding.
+-    // Damage only: no cache state may be touched from a render.
++    damageDuringWorkspaceSlide();
++}
++
++// A slide translates the scene under us without any geometry change, and
++// Hyprland's per-tick window damage carries none of our sampling padding.
++// Damage only: no cache state may be touched from a render.
++void CGlassDecoration::damageDuringWorkspaceSlide() {
+     const auto window = m_window.lock();
+     if (window && !(window->m_state & Desktop::View::WINDOW_STATE_PINNED)) {
+         const auto workspace = window->m_workspace;
+@@ -397,6 +456,7 @@ void CGlassDecoration::markBackgroundDirty() {
+     m_lastDirtyMark = now;
+ 
+     m_backgroundDirty = true;
++    ++m_backgroundMark;
+     // damage the full sample region: outside the committed area the framebuffer
+     // still holds our previous glass output, which must not be re-sampled
+     damageEntire();
+@@ -416,6 +476,18 @@ void CGlassDecoration::flushDeferredResample(std::chrono::steady_clock::time_poi
+ }
+ 
+ bool CGlassDecoration::wantsBackgroundResample(Render::CRenderContext& ctx, PHLMONITOR monitor, const CBox& windowBox, bool xray) const {
++    if (const auto* material = paneMaterial()) {
++        if (ctx.m_renderingSnapshot)
++            return false;
++        const auto entry = monitor ? m_panes.find(monitor->m_id) : m_panes.end();
++        if (entry == m_panes.end() || !entry->second.sampled)
++            return true;
++        const auto& pane = entry->second;
++        // a moved window has another box, which wantsSample() sees
++        return pane.glass.wantsSample(*material, windowBox, monitor->m_scale) || pane.backgroundMark != m_backgroundMark ||
++            pane.sceneGeneration != g_pGlobalState->getSceneGeneration(monitor) || WorkspaceAnimation::anyWorkspaceAnimating(monitor);
++    }
++
+     const auto& config = g_pGlobalState->config;
+     if (!config.windowsBackgroundCache || !**config.windowsBackgroundCache)
+         return true; // kill switch off: exact pre-cache behavior, no other state consulted
+@@ -476,7 +548,67 @@ bool CGlassDecoration::wantsBackgroundResample(Render::CRenderContext& ctx, PHLM
+     return false;
+ }
+ 
++// The render alpha Hyprland hands decorations is activeInactive * fade.
++// Glass must follow fades (open/close, fullscreen, workspace moves) but
++// not the active/inactive dimming or opacity rules: those make the surface
++// more translucent — revealing more glass — and shouldn't wash out the
++// glass pane itself. Rebuild the fade-only alpha from its components.
++static float fadeAlpha(const PHLWINDOW& window) {
++    float alpha = window->presentation().alpha().getTotalWithout(Desktop::View::WINDOW_ALPHA_ACTIVE);
++    if (const auto workspace = window->m_workspace; workspace && !(window->m_state & Desktop::View::WINDOW_STATE_PINNED))
++        alpha *= workspace->m_alpha->value();
++    return alpha;
++}
++
++void CGlassDecoration::renderPane(Render::CRenderContext& ctx, PHLMONITOR monitor, const Material::SMaterial& material) {
++    const auto  window    = m_window.lock();
++    const auto* settings  = windowSettings();
++    const auto  source    = ctx.m_data.currentFB;
++    const auto  windowBox = WindowGeometry::computeWindowBox(window, monitor);
++    auto&       shared    = g_pGlobalState->materialShared;
++    if (!settings || !source || !windowBox || !shared.programs())
++        return;
++
++    Diagnostics::recordWindowGlassDraw(monitor->m_id);
++    // the monitors it has left
++    std::erase_if(m_panes, [&](const auto& entry) {
++        const auto other = State::monitorState()->query().id(entry.first).run();
++        return !other || !window->getFullWindowBoundingBox().overlaps(CBox{other->m_position, other->m_size});
++    });
++    auto& pane = m_panes[monitor->m_id];
++
++    const float scale = monitor->m_scale;
++    if (!wantsBackgroundResample(ctx, monitor, *windowBox, false)) {
++        Diagnostics::recordWindowCacheHit(monitor->m_id);
++    } else if (!Material::CGlass::sampleCovered(material, *windowBox, scale, source, ctx.m_data.damage)) {
++        // the frame holds nothing outside its damage: the backdrop has to wait for one that does
++        m_backgroundDirty = true;
++        damageEntire();
++        Diagnostics::recordWindowDeferredResample(monitor->m_id);
++    } else {
++        pane.glass.sample(ctx, shared, source, material, *windowBox, scale);
++        pane.sceneGeneration = g_pGlobalState->getSceneGeneration(monitor);
++        pane.backgroundMark  = m_backgroundMark;
++        pane.sampled         = true;
++        m_backgroundDirty    = false;
++        Diagnostics::recordWindowCacheMiss(monitor->m_id);
++    }
++    m_paneActive = isFocusedWindow(window);
++
++    const bool  square = Fullscreen::controller()->getFullscreenModes(window).internal == Fullscreen::FSMODE_FULLSCREEN;
++    const float radius = square ? 0.0f : window->presentation().rounding() * scale;
++    // a snapshot is faded as a whole
++    const float alpha = ctx.m_renderingSnapshot ? 1.0f : fadeAlpha(window);
++    pane.glass.pane(ctx, shared, material, settings->mask, *windowBox, radius, window->presentation().roundingPower(), alpha);
++}
++
+ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monitor, const float& alpha, bool xray) {
++    if (const auto* material = paneMaterial(); material && monitor) {
++        if (ctx.m_renderingSnapshot || !RenderGuards::isForeignRender(ctx))
++            renderPane(ctx, monitor, *material);
++        return;
++    }
++
+     // Belt and braces: draw() already refuses to queue a pass element for a foreign
+     // render, but a caller that reaches renderPass() during one anyway must not sample
+     // the foreign framebuffer into this decoration's persistent background cache.
+@@ -533,14 +665,7 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
+         BackgroundDamageObserver::refreshEnabled();
+     }
+ 
+-    // The render alpha Hyprland hands decorations is activeInactive * fade.
+-    // Glass must follow fades (open/close, fullscreen, workspace moves) but
+-    // not the active/inactive dimming or opacity rules: those make the surface
+-    // more translucent — revealing more glass — and shouldn't wash out the
+-    // glass pane itself. Rebuild the fade-only alpha from its components.
+-    float glassAlpha = window->presentation().alpha().getTotalWithout(Desktop::View::WINDOW_ALPHA_ACTIVE);
+-    if (const auto workspace = window->m_workspace; workspace && !(window->m_state & Desktop::View::WINDOW_STATE_PINNED))
+-        glassAlpha *= workspace->m_alpha->value();
++    const float glassAlpha = fadeAlpha(window);
+ 
+     // A fullscreen window shows no edge, like Hyprland draws it no border.
+     m_lastFocusLightStrength = fsUnrounded ? 0.0f : focusLightFor(resolveContext);
+@@ -549,8 +674,7 @@ void CGlassDecoration::renderPass(Render::CRenderContext& ctx, PHLMONITOR monito
+         const auto now = std::chrono::steady_clock::now();
+         // window.active normally got here first; this catches the window's first
+         // frame (and any missed change) without a fade
+-        const auto focus  = Desktop::focusState();
+-        const bool active = focus && focus->window() == window;
++        const bool active = isFocusedWindow(window);
+         if (active != m_focusLightTarget) {
+             m_focusLightTarget    = active;
+             m_focusLightFrom      = active ? 1.0f : 0.0f;
+@@ -704,7 +828,7 @@ void CGlassDecoration::updateWindow(PHLWINDOW) {
+ 
+     damageEntire();
+ 
+-    if (!g_pGlobalState || resolveEnabled() != EEnabledResolution::Enabled)
++    if (!g_pGlobalState || (!paneMaterial() && resolveEnabled() != EEnabledResolution::Enabled))
+         return;
+ 
+     const auto ownWindow = m_window.lock();
+@@ -743,7 +867,7 @@ void CGlassDecoration::damageEntire() {
+     // other windows) in the sampling margin too. Without this, the scissored
+     // render pass leaves stale previous-frame content in the padding area,
+     // causing noise artifacts.
+-    const auto box = WindowGeometry::computePaddedGlobalBox(window, GlassRenderer::SAMPLE_PADDING_PX);
++    const auto box = WindowGeometry::computePaddedGlobalBox(window, samplePadding(window->m_monitor.lock()));
+     if (!box)
+         return;
+ 
+diff --git a/src/GlassDecoration.hpp b/src/GlassDecoration.hpp
+index 6dcfac3aa637..c1ac28e560ed 100644
+--- a/src/GlassDecoration.hpp
++++ b/src/GlassDecoration.hpp
+@@ -3,10 +3,13 @@
+ #include "ContrastMeter.hpp"
+ #include "Frost.hpp"
+ #include "GlassRenderer.hpp"
++#include "Material.hpp"
+ #include "PluginConfig.hpp"
+ 
+ #include <chrono>
++#include <memory>
+ #include <optional>
++#include <unordered_map>
+ #include <hyprland/src/desktop/view/window/Window.hpp>
+ #include <hyprland/src/render/decorations/IHyprWindowDecoration.hpp>
+ #include <hyprland/src/render/Framebuffer.hpp>
+@@ -70,6 +73,14 @@ class CGlassDecoration : public IHyprWindowDecoration {
+     [[nodiscard]] bool        isThemeDark() const { return resolveThemeIsDark(); }
+     [[nodiscard]] std::string presetName() const { return resolvePresetName(); }
+ 
++    // The hg.window() rule of this window's class, nullptr without one.
++    [[nodiscard]] const SWindowGlassSettings* windowSettings() const;
++    // The material drawn behind the window in place of preset glass, nullptr for none. It is drawn
++    // whether or not window glass is enabled, unless the window is opaque.
++    [[nodiscard]] const Material::SMaterial* paneMaterial() const;
++    // Framebuffer pixels around the window whose content its glass reads.
++    [[nodiscard]] int samplePadding(const PHLMONITOR& monitor) const;
++
+     // Weak over the UP Hyprland owns: use .get()/-> only, never .lock().
+     WP<CGlassDecoration> m_self;
+ 
+@@ -102,6 +113,23 @@ class CGlassDecoration : public IHyprWindowDecoration {
+     uint64_t  m_lastSceneGeneration   = 0;
+     MONITORID m_lastGenerationMonitor = 0;
+ 
++    // hg.window(): the pane behind the window, and the rule found for its class.
++    // One backdrop per monitor, in whose pixels it is.
++    struct SPane {
++        Material::CGlass glass;
++        uint64_t         sceneGeneration = 0;
++        uint64_t         backgroundMark  = 0;
++        bool             sampled         = false;
++    };
++    std::unordered_map<MONITORID, SPane> m_panes;
++    uint64_t                          m_backgroundMark = 0; // counts the marks of markBackgroundDirty()
++    bool                              m_paneActive = false; // drawn as the focused window's
++    mutable std::string               m_ruleClass;
++    mutable uint64_t                  m_ruleGeneration = 0;
++    mutable std::optional<size_t>     m_rule;
++
++    void renderPane(Render::CRenderContext& ctx, PHLMONITOR monitor, const Material::SMaterial& material);
++
+     // Whether we currently hold the noblur window property on our window.
+     // Glass replaces Hyprland's blur, and Hyprland's cached-blur optimization
+     // (blur:new_optimizations) composites translucent windows against a
+@@ -160,6 +188,7 @@ class CGlassDecoration : public IHyprWindowDecoration {
+         return serial == 0 || (serial == m_glassFrameSerial && index == m_glassQueueIndex);
+     }
+ 
++    void damageDuringWorkspaceSlide();
+     void updateNoBlurProp(bool glassEnabled);
+     void withdrawNoBlur();
+ 
+diff --git a/src/GlassLayerCompositeElement.cpp b/src/GlassLayerCompositeElement.cpp
+index 8c9de364e393..8b378b990bef 100644
+--- a/src/GlassLayerCompositeElement.cpp
++++ b/src/GlassLayerCompositeElement.cpp
+@@ -7,7 +7,7 @@ CGlassLayerCompositeElement::CGlassLayerCompositeElement(const SGlassLayerCompos
+     : m_data(data) {}
+ 
+ std::vector<UP<IPassElement>> CGlassLayerCompositeElement::draw(Render::CRenderContext& ctx) {
+-    if (m_data.layerState && m_data.layerState->getLayerSurface())
++    if (m_data.layerState && m_data.layerState->ownerAlive())
+         m_data.layerState->compositeAndRestore(ctx, ctx.m_data.pMonitor.lock(), m_data.alpha, m_data.maskSource);
+ 
+     return {};
+diff --git a/src/GlassLayerPassElement.cpp b/src/GlassLayerPassElement.cpp
+index e0240a5b41d5..dcc1bde5af07 100644
+--- a/src/GlassLayerPassElement.cpp
++++ b/src/GlassLayerPassElement.cpp
+@@ -13,7 +13,7 @@ std::vector<UP<IPassElement>> CGlassLayerPassElement::draw(Render::CRenderContex
+     if (currentDebugMode() == EDebugMode::HINTS_ONLY)
+         return {};
+ 
+-    if (m_data.layerState && m_data.layerState->getLayerSurface())
++    if (m_data.layerState && m_data.layerState->ownerAlive())
+         m_data.layerState->sampleAndRedirect(ctx, ctx.m_data.pMonitor.lock(), m_data.alpha, m_data.xray);
+ 
+     return {};
+diff --git a/src/GlassLayerSurface.cpp b/src/GlassLayerSurface.cpp
+index 8c9460b568b1..65eed197da3b 100644
+--- a/src/GlassLayerSurface.cpp
++++ b/src/GlassLayerSurface.cpp
+@@ -2,10 +2,12 @@
+ #include "BackgroundDamageObserver.hpp"
+ #include "BuiltInPresets.hpp"
+ #include "Diagnostics.hpp"
++#include "GlassDecoration.hpp"
+ #include "GlassRenderer.hpp"
+ #include "GlassSnapshotElement.hpp"
+ #include "Globals.hpp"
+ #include "LayerGeometry.hpp"
++#include "WindowGeometry.hpp"
+ #include "WorkspaceAnimation.hpp"
+ 
+ #include <algorithm>
+@@ -21,17 +23,41 @@ CGlassLayerSurface::CGlassLayerSurface(PHLLS layerSurface, WP<Desktop::View::CPo
+     : m_layerSurface(layerSurface), m_popup(popup), m_target(popup.expired() ? ETarget::SURFACE : ETarget::POPUP) {
+ }
+ 
++CGlassLayerSurface::CGlassLayerSurface(PHLWINDOW window, WP<Desktop::View::CPopup> popup) : m_window(window), m_popup(popup), m_target(ETarget::POPUP) {
++}
++
++bool CGlassLayerSurface::ownerAlive() const {
++    return !m_layerSurface.expired() || !m_window.expired();
++}
++
++bool CGlassLayerSurface::ownerMapped() const {
++    if (const auto window = m_window.lock())
++        return window->mapped();
++    const auto layerSurface = m_layerSurface.lock();
++    return layerSurface && layerSurface->mapped();
++}
++
++PHLMONITOR CGlassLayerSurface::ownerMonitor() const {
++    if (const auto window = m_window.lock())
++        return window->m_monitor.lock();
++    const auto layerSurface = m_layerSurface.lock();
++    return layerSurface ? layerSurface->m_monitor.lock() : nullptr;
++}
++
+ SP<Desktop::View::CPopup> CGlassLayerSurface::popup() const {
+     return m_popup.lock();
+ }
+ 
+ std::optional<CBox> CGlassLayerSurface::globalBox() const {
++    if (const auto window = m_window.lock())
++        return LayerGeometry::computePopupGlobalBox(WindowGeometry::popupOrigin(window), popup());
++
+     const auto layerSurface = m_layerSurface.lock();
+     if (!layerSurface)
+         return std::nullopt;
+ 
+     if (m_target == ETarget::POPUP)
+-        return LayerGeometry::computePopupGlobalBox(layerSurface, popup());
++        return LayerGeometry::computePopupGlobalBox(layerSurface->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT), popup());
+ 
+     return CBox{layerSurface->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT),
+                 layerSurface->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT)};
+@@ -58,12 +84,15 @@ bool CGlassLayerSurface::contentMapped() const {
+ }
+ 
+ bool CGlassLayerSurface::contentAnimating() const {
++    const auto window       = m_window.lock();
+     const auto layerSurface = m_layerSurface.lock();
+-    if (!layerSurface)
++    if (window && (window->positionAnimation()->isBeingAnimated() || window->sizeAnimation()->isBeingAnimated()))
++        return true;
++    if (!layerSurface && !window)
+         return false;
+ 
+-    if (layerSurface->positionAnimation()->isBeingAnimated() || layerSurface->sizeAnimation()->isBeingAnimated() ||
+-        layerSurface->alpha()[Desktop::View::LS_ALPHA_FADE]->isBeingAnimated())
++    if (layerSurface && (layerSurface->positionAnimation()->isBeingAnimated() || layerSurface->sizeAnimation()->isBeingAnimated() ||
++        layerSurface->alpha()[Desktop::View::LS_ALPHA_FADE]->isBeingAnimated()))
+         return true;
+ 
+     const auto popupView = m_target == ETarget::POPUP ? popup() : nullptr;
+@@ -174,6 +203,14 @@ CGlassLayerSurface::SSettingsChain CGlassLayerSurface::settingsChain() const {
+     }
+ 
+     SSettingsChain chain;
++    if (const auto window = m_window.lock()) {
++        // the window's own rule only: the levels below are about layers
++        const auto* decoration = closingGlassDecorationFor(window);
++        const auto* settings   = decoration ? decoration->windowSettings() : nullptr;
++        if (settings)
++            chain.levels[chain.count++] = settings->popups;
++        return chain;
++    }
+     const auto     append = [&chain](SSurfaceGlassSettings settings) { chain.levels[chain.count++] = std::move(settings); };
+     if (m_target == ETarget::POPUP) {
+         append(namespaceSettings ? namespaceSettings->popups : SSurfaceGlassSettings{});
+@@ -308,9 +345,8 @@ std::optional<CBox> CGlassLayerSurface::regionBoundingBoxGlobal() const {
+ }
+ 
+ void CGlassLayerSurface::damageIfMoved() {
+-    const auto layerSurface = m_layerSurface.lock();
+-    const auto box          = globalBox();
+-    if (!layerSurface || !box)
++    const auto box = globalBox();
++    if (!ownerAlive() || !box)
+         return;
+ 
+     const auto currentPosition = box->pos();
+@@ -331,7 +367,7 @@ void CGlassLayerSurface::damageIfMoved() {
+         damageSampleRegion();
+ 
+         // only later popups are drawn over a popup: no other glass samples it
+-        if (const auto monitor = layerSurface->m_monitor.lock(); monitor && m_target == ETarget::SURFACE)
++        if (const auto monitor = ownerMonitor(); monitor && m_target == ETarget::SURFACE)
+             g_pGlobalState->bumpSceneGeneration(monitor);
+     } else if (const auto& config = g_pGlobalState->config;
+                config.layersForceLiveResample && **config.layersForceLiveResample) {
+@@ -352,12 +388,11 @@ void CGlassLayerSurface::damageGain() {
+ }
+ 
+ void CGlassLayerSurface::damageSampleRegion() {
+-    const auto layerSurface = m_layerSurface.lock();
+-    auto       glassBox     = globalBox();
+-    if (!layerSurface || !glassBox)
++    auto glassBox = globalBox();
++    if (!ownerAlive() || !glassBox)
+         return;
+ 
+-    const auto monitor = layerSurface->m_monitor.lock();
++    const auto monitor = ownerMonitor();
+     const float scale = monitor ? monitor->m_scale : 1.0f;
+     auto& box = *glassBox;
+     box.expand(samplePadding(monitor) / scale).noNegativeSize();
+@@ -405,10 +440,9 @@ void CGlassLayerSurface::markContourContentChanged() {
+ }
+ 
+ void CGlassLayerSurface::markMaterialContentChanged(const CBox& damagedBox) {
+-    const auto layerSurface = m_layerSurface.lock();
+-    const auto monitor      = layerSurface ? layerSurface->m_monitor.lock() : nullptr;
+-    const auto box          = globalBox();
+-    const auto* source      = material();
++    const auto  monitor = ownerMonitor();
++    const auto  box     = globalBox();
++    const auto* source  = material();
+     if (!monitor || !box || !source || !m_materialGlass)
+         return;
+ 
+@@ -455,8 +489,7 @@ std::optional<CBox> CGlassLayerSurface::sampleRegionBox(PHLMONITOR monitor, cons
+ }
+ 
+ bool CGlassLayerSurface::wantsBackgroundResample(PHLMONITOR monitor, const CBox& layerBox, bool xray) const {
+-    const auto layerSurface = m_layerSurface.lock();
+-    if (!layerSurface)
++    if (!ownerAlive())
+         return true;
+ 
+     // A workspace slide or fade moves the whole scene behind us without changing
+diff --git a/src/GlassLayerSurface.hpp b/src/GlassLayerSurface.hpp
+index 8991a72e5c9b..b9ead5cef994 100644
+--- a/src/GlassLayerSurface.hpp
++++ b/src/GlassLayerSurface.hpp
+@@ -23,6 +23,8 @@ class CGlassLayerSurface {
+ 
+     // No popup: the glass of the layer surface itself.
+     explicit CGlassLayerSurface(PHLLS layerSurface, WP<Desktop::View::CPopup> popup = {});
++    // A popup of an application window, always drawn from a material (hg.window()).
++    CGlassLayerSurface(PHLWINDOW window, WP<Desktop::View::CPopup> popup);
+     ~CGlassLayerSurface();
+ 
+     [[nodiscard]] ETarget target() const { return m_target; }
+@@ -108,7 +110,14 @@ class CGlassLayerSurface {
+     // mask_mode and the root surface's (the layer's or the popup's) ext-background-effect-v1 state.
+     [[nodiscard]] EMaskSource resolveMaskSource() const;
+ 
++    // Null for a popup of a window.
+     [[nodiscard]] PHLLS getLayerSurface() const;
++    // The layer or window this glass belongs to still exists, and is mapped.
++    [[nodiscard]] bool       ownerAlive() const;
++    [[nodiscard]] bool       ownerMapped() const;
++    [[nodiscard]] PHLMONITOR ownerMonitor() const;
++    // The surface or popup itself is.
++    [[nodiscard]] bool contentMapped() const;
+     // Framebuffer pixels around the glass box whose content its sample reads.
+     [[nodiscard]] int samplePadding(const PHLMONITOR& monitor) const;
+ 
+@@ -130,6 +139,7 @@ class CGlassLayerSurface {
+ 
+   private:
+     PHLLSREF     m_layerSurface;
++    PHLWINDOWREF m_window; // set instead of the layer for a popup of a window
+     WP<Desktop::View::CPopup> m_popup;
+     ETarget      m_target = ETarget::SURFACE;
+     SP<Render::IFramebuffer> m_sampleFramebuffer;
+@@ -248,7 +258,6 @@ class CGlassLayerSurface {
+ 
+     // The root surface whose content and ext-background-effect state this glass follows.
+     [[nodiscard]] SP<Desktop::View::CWLSurface> contentRoot() const;
+-    [[nodiscard]] bool                          contentMapped() const;
+     // The layer's position, size or fade (and the popup's fade) is animating.
+     [[nodiscard]] bool contentAnimating() const;
+ 
+diff --git a/src/GlassPassElement.cpp b/src/GlassPassElement.cpp
+index 3d72a0111c27..ae26b7fbb2d0 100644
+--- a/src/GlassPassElement.cpp
++++ b/src/GlassPassElement.cpp
+@@ -49,7 +49,7 @@ std::optional<CBox> CGlassPassElement::paddedLogicalBox(Render::CRenderContext&
+     // contract; computeWindowBox() returns physical pixels for renderPass()'s
+     // own use, so convert back and expand by our sampling padding here.
+     const float scale = monitor->m_scale > 0.0f ? monitor->m_scale : 1.0f;
+-    box->scale(1.0 / scale).expand(GlassRenderer::SAMPLE_PADDING_PX / scale).noNegativeSize().round();
++    box->scale(1.0 / scale).expand(m_data.decoration->samplePadding(monitor) / scale).noNegativeSize().round();
+     if (!std::isfinite(box->x) || !std::isfinite(box->y) || !std::isfinite(box->w) || !std::isfinite(box->h) || box->w <= 0.0 || box->h <= 0.0)
+         return std::nullopt;
+ 
+diff --git a/src/Globals.hpp b/src/Globals.hpp
+index 3b4fb4252e2f..587a247af1ff 100644
+--- a/src/Globals.hpp
++++ b/src/Globals.hpp
+@@ -97,6 +97,20 @@ struct SGlobalState {
+     // hg.layer() settings per namespace, for the layer and for its popups
+     std::unordered_map<std::string, SLayerNamespaceSettings> layerNamespaceSettings;
+ 
++    // hg.window() rules in the order given; each decoration remembers which one is its window's
++    // until the generation changes.
++    std::vector<SWindowGlassSettings> windowGlass;
++    uint64_t                          windowGlassGeneration = 0;
++
++    // Open from the first surface of a window's popup to its last: hkRenderPassAdd adds the glass
++    // before the one and the composite after the other.
++    struct SWindowPopupScope {
++        std::shared_ptr<CGlassLayerSurface> state;
++        float                               alpha     = 1.0f;
++        size_t                              remaining = 0;
++    };
++    std::optional<SWindowPopupScope> windowPopupScope;
++
+     // hg.material() materials by name, and what drawing them takes.
+     std::unordered_map<std::string, Material::SMaterial> materials;
+     Material::CShared                                    materialShared;
+@@ -230,6 +244,7 @@ inline std::unique_ptr<SGlobalState> g_pGlobalState;
+ 
+ // Decoration registered for this window, or nullptr. Borrowed, never owned.
+ CGlassDecoration* glassDecorationFor(const PHLWINDOW& window);
++CGlassDecoration* closingGlassDecorationFor(const PHLWINDOW& window);
+ 
+ // Turns Hyprland shadows back on if window glass is in use and they are off.
+ void scheduleShadowsForWindowGlass();
+diff --git a/src/LayerGeometry.hpp b/src/LayerGeometry.hpp
+index f287dddf72cf..13847b902946 100644
+--- a/src/LayerGeometry.hpp
++++ b/src/LayerGeometry.hpp
+@@ -34,18 +34,18 @@ namespace LayerGeometry {
+                              monitor);
+ }
+ 
+-// Global-logical box of one popup of this layer as Hyprland draws it in a monitor
+-// render: the popups branch of renderLayer() with shouldRenderPopup() outside a
+-// workspace scene, placed like its surface pass element.
+-[[nodiscard]] inline std::optional<CBox> computePopupGlobalBox(const PHLLS& layerSurface, const SP<Desktop::View::CPopup>& popup) {
+-    if (!layerSurface || !popup || !popup->mapped() || !popup->resource() || !popup->alphaNonZero() || !popup->acceptsInput() || !popup->wlSurface())
++// Global-logical box of one popup as Hyprland draws it in a monitor render, `origin` being
++// where the popups of its layer or window are placed from: the popups branch of renderLayer()
++// and renderWindow() with shouldRenderPopup() outside a workspace scene.
++[[nodiscard]] inline std::optional<CBox> computePopupGlobalBox(const Vector2D& origin, const SP<Desktop::View::CPopup>& popup) {
++    if (!popup || !popup->mapped() || !popup->resource() || !popup->alphaNonZero() || !popup->acceptsInput() || !popup->wlSurface())
+         return std::nullopt;
+ 
+     const auto surface = popup->wlSurface()->resource();
+     if (!surface || !surface->m_current.texture || surface->m_current.size.x < 1 || surface->m_current.size.y < 1)
+         return std::nullopt;
+ 
+-    const auto position = layerSurface->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + popup->coordsRelativeToParent();
++    const auto position = origin + popup->coordsRelativeToParent();
+     if (!std::isfinite(position.x) || !std::isfinite(position.y))
+         return std::nullopt;
+ 
+diff --git a/src/Material.cpp b/src/Material.cpp
+index 35ffdc94046b..0586ed0df721 100644
+--- a/src/Material.cpp
++++ b/src/Material.cpp
+@@ -86,7 +86,7 @@ struct SProgram {
+ };
+ 
+ struct SPrograms {
+-    SProgram halve, blur, coverage, tiles, seed, jump, field, composite;
++    SProgram halve, blur, coverage, tiles, seed, jump, field, composite, pane;
+ };
+ 
+ CShared::CShared()  = default;
+@@ -104,7 +104,7 @@ SPrograms* CShared::programs() {
+     };
+     if (compile(programs->halve, HALVE) && compile(programs->blur, BICUBIC + BLUR) && compile(programs->coverage, MASK + COVERAGE) &&
+         compile(programs->tiles, TILES) && compile(programs->seed, RECORD + NEAR_EDGE + SEED) && compile(programs->jump, RECORD + NEAR_EDGE + JUMP) && compile(programs->field, RECORD + FIELD) &&
+-        compile(programs->composite, MASK + BICUBIC + COMPOSITE) && Contour::gpuSupportsField()) {
++        compile(programs->composite, MASK + BICUBIC + TONE + COMPOSITE) && compile(programs->pane, BICUBIC + TONE + PANE) && Contour::gpuSupportsField()) {
+         m_programs = std::move(programs);
+         return m_programs.get();
+     }
+@@ -433,6 +433,7 @@ bool CGlass::updateOutline(Render::CRenderContext& ctx, CShared& shared, const S
+     CPassScope::draw(programs->seed, first, seedRect, m_coverage, [&] {
+         setTiles(programs->seed);
+         glUniform2i(programs->seed["size"], width, height);
++        glUniform1f(programs->seed["maskAlpha"], mask);
+         glUniform1f(programs->seed["searchPx"], std::min(std::max(2.0f * material.lensBandPx, material.lensShiftPx / 0.75f) * scale + 4.0f, 250.0f));
+     });
+     auto from = first, to = second;
+@@ -485,6 +486,48 @@ bool CGlass::updateOutline(Render::CRenderContext& ctx, CShared& shared, const S
+ 
+ // ── Composite ────────────────────────────────────────────────────────────────
+ 
++void CGlass::setBackdrop(SProgram& program, const SMaterial& material) {
++    CPassScope::bind(0, m_backdrop);
++    glUniform1i(program["backdropTex"], 0);
++    glUniform2f(program["backdropOrigin"], static_cast<float>(m_backdropRegion.x), static_cast<float>(m_backdropRegion.y));
++    glUniform1f(program["backdropScale"], 1.0f / m_backdropTexelPx);
++    SImage{m_backdrop, CBox{{}, m_backdrop->m_size}}.setBounds(program["backdropBounds"]);
++    glUniform4f(program["tone"], material.slope, material.lift / 255.0f, material.knee / 255.0f, std::max(material.ceiling, material.knee) / 255.0f);
++    glUniform1f(program["saturation"], material.saturation);
++}
++
++void CGlass::pane(Render::CRenderContext& ctx, CShared& shared, const SMaterial& material, float mask, const CBox& box, float radiusPx, float roundingPower, float alpha) {
++    auto* programs = shared.programs();
++    if (!programs || !m_backdrop || box.w < 1.0 || box.h < 1.0)
++        return;
++
++    Mat3x3 matrix = g_pHyprRenderer->projectBoxToTarget(ctx, box);
++    matrix.transpose();
++
++    auto& program = programs->pane;
++    auto  shader  = g_pHyprOpenGL->useShader(program.shader);
++    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_FALSE, matrix.getMatrix());
++    setBackdrop(program, material);
++    glUniform2f(program["areaOrigin"], static_cast<float>(box.x), static_cast<float>(box.y));
++    glUniform2f(program["areaSize"], static_cast<float>(box.w), static_cast<float>(box.h));
++    glUniform1f(program["gain"], 1.0f / (1.0f - mask));
++    glUniform1f(program["radius"], radiusPx);
++    glUniform1f(program["roundingPower"], roundingPower);
++    glUniform1f(program["opacity"], std::clamp(alpha, 0.0f, 1.0f));
++
++    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
++    const auto monitor = ctx.m_data.pMonitor.lock();
++    for (const auto& rect : ctx.m_data.damage.copy().intersect(box).getRects()) {
++        const CBox drawn{Vector2D(rect.x1, rect.y1), Vector2D(rect.x2 - rect.x1, rect.y2 - rect.y1)};
++        if (monitor)
++            Diagnostics::recordGlassPixels(monitor->m_id, drawn.w * drawn.h);
++        g_pHyprOpenGL->scissor(ctx, drawn, ctx.m_data.transformDamage);
++        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    }
++    g_pHyprOpenGL->scissor(ctx, nullptr);
++    glBindVertexArray(0);
++}
++
+ void CGlass::composite(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& surface, const SP<Render::IFramebuffer>& target,
+                        const SMaterial& material, float mask, const CBox& box, float scale, float alpha) {
+     auto* programs = shared.programs();
+@@ -507,11 +550,10 @@ void CGlass::composite(Render::CRenderContext& ctx, CShared& shared, const SP<Re
+     auto  shader  = g_pHyprOpenGL->useShader(program.shader);
+     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_FALSE, matrix.getMatrix());
+ 
+-    CPassScope::bind(0, m_backdrop);
++    setBackdrop(program, material);
+     CPassScope::bind(1, surface);
+     CPassScope::bind(2, m_field);
+     CPassScope::bind(3, m_shadow ? m_shadow : m_backdrop);
+-    glUniform1i(program["backdropTex"], 0);
+     glUniform1i(program["surfaceTex"], 1);
+     glUniform1i(program["fieldTex"], 2);
+     glUniform1i(program["shadowTex"], 3);
+@@ -521,14 +563,12 @@ void CGlass::composite(Render::CRenderContext& ctx, CShared& shared, const SP<Re
+     glUniform2f(program["areaSize"], static_cast<float>(area.w), static_cast<float>(area.h));
+     glUniform4f(program["surfaceBox"], static_cast<float>(box.x - area.x), static_cast<float>(box.y - area.y), static_cast<float>(box.x + box.w - area.x),
+                 static_cast<float>(box.y + box.h - area.y));
+-    glUniform2f(program["backdropOrigin"], static_cast<float>(m_backdropRegion.x), static_cast<float>(m_backdropRegion.y));
+-    glUniform1f(program["backdropScale"], 1.0f / m_backdropTexelPx);
+-    SImage{m_backdrop, CBox{{}, m_backdrop->m_size}}.setBounds(program["backdropBounds"]);
++    // Backdrop pixels in one pixel at the very edge, against what the diffusion leaves distinct.
++    const float squeeze = material.lensBandPx > 0.0f ? 1.0f + 2.2f * material.lensShiftPx / material.lensBandPx : 1.0f;
++    glUniform1i(program["lensTaps"], std::clamp(static_cast<int>(std::ceil(squeeze / std::max(1.25f * material.nearPx * scale, 1.0f))), 1, 6));
+     glUniform1f(program["shadowScale"], 1.0f / m_shadowTexelPx);
+     SImage{m_shadow, CBox{{}, m_shadow ? m_shadow->m_size : Vector2D{1.0, 1.0}}}.setBounds(program["shadowBounds"]);
+ 
+-    glUniform4f(program["tone"], material.slope, material.lift / 255.0f, material.knee / 255.0f, std::max(material.ceiling, material.knee) / 255.0f);
+-    glUniform1f(program["saturation"], material.saturation);
+     glUniform4f(program["rim"], material.rimTop, material.rimBottom, material.rimSide, material.rimInner);
+     glUniform1f(program["rimPx"], material.rimPx * scale);
+     glUniform2f(program["glow"], material.glow, material.glowPx * scale);
+diff --git a/src/Material.hpp b/src/Material.hpp
+index 072f71121182..8889f7a2eda5 100644
+--- a/src/Material.hpp
++++ b/src/Material.hpp
+@@ -83,6 +83,7 @@ inline constexpr std::array<SField, 23> FIELDS = {{
+     {"shadow_alpha", &SMaterial::shadowAlpha, 1.0f},
+ }};
+ 
++struct SProgram;
+ struct SPrograms;
+ 
+ // What every material layer shares: the programs, compiled on first use, and the half-float
+@@ -104,7 +105,7 @@ class CShared {
+     std::array<SP<Render::IFramebuffer>, 12>  m_scratch;
+ };
+ 
+-// The glass of one layer surface or popup. Every box is in framebuffer pixels.
++// The glass of one layer surface, popup or window. Every box is in framebuffer pixels.
+ class CGlass {
+   public:
+     // How far outside the box the diffusion reads.
+@@ -129,6 +130,9 @@ class CGlass {
+     void composite(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& surface, const SP<Render::IFramebuffer>& target,
+                    const SMaterial& material, float mask, const CBox& box, float scale, float alpha);
+ 
++    // Draws the material alone over the box, for a client that paints `mask` black over it later.
++    void pane(Render::CRenderContext& ctx, CShared& shared, const SMaterial& material, float mask, const CBox& box, float radiusPx, float roundingPower, float alpha);
++
+   private:
+     struct SSampleKey {
+         CBox  box;
+@@ -146,6 +150,8 @@ class CGlass {
+     [[nodiscard]] bool updateOutline(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& surface, const SP<Render::IFramebuffer>& target,
+                                      const SMaterial& material, float mask, const CBox& box, const CBox& area, float scale);
+ 
++    void setBackdrop(SProgram& program, const SMaterial& material);
++
+     SP<Render::IFramebuffer> m_backdrop;
+     CBox                     m_backdropRegion;
+     float                    m_backdropTexelPx = 1.0f;
+diff --git a/src/MaterialShaders.hpp b/src/MaterialShaders.hpp
+index 6343a5570c13..2527131527ca 100644
+--- a/src/MaterialShaders.hpp
++++ b/src/MaterialShaders.hpp
+@@ -93,6 +93,7 @@ void main() {
+ }
+ )glsl";
+ 
++// Coverage, glass, and the plain alpha for finding the edge below paint that covers the key.
+ inline const std::string COVERAGE = R"glsl(
+ uniform sampler2D tex;
+ uniform ivec2 origin; // framebuffer pixel the target starts at
+@@ -101,7 +102,8 @@ uniform ivec4 surfaceBox; // in target pixels: outside it the texture holds othe
+ void main() {
+     ivec2 p = ivec2(gl_FragCoord.xy);
+     bool inside = all(greaterThanEqual(p, surfaceBox.xy)) && all(lessThan(p, surfaceBox.zw));
+-    fragColor = vec4(inside ? readMask(texelFetch(tex, p + origin, 0)) : vec2(0.0), 0.0, 1.0);
++    vec4 surface = inside ? texelFetch(tex, p + origin, 0) : vec4(0.0);
++    fragColor = vec4(readMask(surface), surface.a, 1.0);
+ }
+ )glsl";
+ 
+@@ -157,12 +159,22 @@ inline const std::string SEED = R"glsl(
+ uniform sampler2D tex;
+ uniform ivec2 size;
+ uniform float searchPx; // thickness past this makes no difference
++uniform float maskAlpha;
+ 
+ // A shape cut by the screen edge goes on past it; the area has an empty margin on any other side.
+ vec2 at(ivec2 p) {
+     return texelFetch(tex, clamp(p, ivec2(0), size - 1), 0).rg;
+ }
+ 
++// Paint over the key makes the alpha pass the key's long before the pixel is covered. Key and
++// paint share one outline, so the alpha is a quadratic of how much of the pixel lies inside it.
++float painted(float alpha, float full) {
++    float paint = (full - maskAlpha) / (1.0 - maskAlpha);
++    float sum   = maskAlpha + paint;
++    float twice = 2.0 * maskAlpha * paint;
++    return clamp((sum - sqrt(max(sum * sum - 2.0 * twice * alpha, 0.0))) / twice, 0.0, 1.0);
++}
++
+ void main() {
+     if (!nearEdge()) {
+         fragColor = NO_EDGE;
+@@ -179,11 +191,8 @@ void main() {
+             least = min(least, near);
+         }
+ 
+-    float share = here / max(most, 0.001);
+     // An outline drops to nothing. Content on the key drops to the key, once a fade shows it.
+-    bool partial = share > 0.02 && share < 0.98 && least < 0.15 * most;
+-    bool hard    = share >= 0.98 && beside <= 0.02 * most;
+-    if (most < 0.012 || !(partial || hard)) {
++    if (most < 0.012 || here <= 0.02 * most || least >= 0.15 * most) {
+         fragColor = NO_EDGE;
+         return;
+     }
+@@ -201,6 +210,15 @@ void main() {
+     }
+     vec2 outward = -normalize(slope);
+ 
++    float share = here / most;
++    float full  = texture(tex, clamp(gl_FragCoord.xy - outward * 1.7, vec2(0.5), vec2(size) - 0.5) / vec2(textureSize(tex, 0))).b;
++    if (full > maskAlpha + 0.02)
++        share = painted(texelFetch(tex, p, 0).b, full);
++    if (share <= 0.02 || (share >= 0.98 && beside > 0.02 * most)) {
++        fragColor = NO_EDGE;
++        return;
++    }
++
+     float thickness = 0.0;
+     for (float depth = 2.0; depth <= searchPx; depth += 4.0) {
+         if (at(ivec2(gl_FragCoord.xy - outward * depth)).r < 0.5 * most)
+@@ -271,7 +289,8 @@ void main() {
+     vec2 outward = vec2(cos(record.z), sin(record.z));
+     float across = -dot(record.xy, outward);
+     float along  = max(abs(dot(record.xy, vec2(-outward.y, outward.x))) - 0.75, 0.0);
+-    float side   = abs(across) > 1.0 || along > 0.0 ? inside : sign(across);
++    // Coverage tells the side only where it is not partial: a trace of it reaches past the edge.
++    float side   = dot(record.xy, record.xy) < 2.25 ? sign(across) : inside;
+     float edge   = side * length(vec2(across, along));
+ 
+     vec2 normal = vec2(0.0);
+@@ -298,27 +317,10 @@ void main() {
+ }
+ )glsl";
+ 
+-inline const std::string COMPOSITE = R"glsl(
+-uniform sampler2D surfaceTex;
+-uniform sampler2D fieldTex;
+-uniform sampler2D backdropTex;
+-uniform sampler2D shadowTex;
+-uniform vec2 areaOrigin; // framebuffer pixel of the quad's corner
+-uniform vec2 areaSize;
+-uniform vec4 surfaceBox; // in quad pixels
+-uniform vec2 backdropOrigin;
+-uniform float backdropScale; // texels per pixel
+-uniform vec4 backdropBounds;
+-uniform float shadowScale;
+-uniform vec4 shadowBounds;
++// What the material makes of its diffused backdrop.
++inline const std::string TONE = R"glsl(
+ uniform vec4 tone; // slope, lift, knee, ceiling in 0..1
+ uniform float saturation;
+-uniform vec4 rim; // top, bottom, side, inner half
+-uniform float rimPx;
+-uniform vec2 glow; // strength, depth in pixels
+-uniform vec3 outline; // ends, sides, width in pixels
+-uniform float shadow; // alpha
+-uniform float opacity;
+ 
+ const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+ 
+@@ -344,6 +346,65 @@ vec3 applyTone(vec3 backdrop) {
+     return toned + chroma * min(room(chroma, toned), 1.0);
+ }
+ 
++float noise(vec2 p) {
++    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
++}
++)glsl";
++
++// The material alone, as a flat pane behind a whole window. `gain` makes up for the client's key
++// painted over it, so that key and pane add up to the material.
++inline const std::string PANE = R"glsl(
++uniform sampler2D backdropTex;
++uniform vec2 areaOrigin; // framebuffer pixel of the quad's corner
++uniform vec2 areaSize;
++uniform vec2 backdropOrigin;
++uniform float backdropScale; // texels per pixel
++uniform vec4 backdropBounds;
++uniform float gain;
++uniform float radius;
++uniform float roundingPower;
++uniform float opacity;
++
++void main() {
++    vec2 p = v_texcoord * areaSize;
++
++    // as Hyprland rounds the window's own surface
++    float cover = 1.0;
++    vec2 corner = abs(p - 0.5 * areaSize) - 0.5 * areaSize + radius;
++    if (radius > 0.0 && corner.x + corner.y > radius) {
++        corner = max(corner, 0.0);
++        float dist = pow(pow(corner.x, roundingPower) + pow(corner.y, roundingPower), 1.0 / roundingPower);
++        const float SOFT = 0.5876;
++        cover = 1.0 - smoothstep(0.0, 1.0, (dist - radius + SOFT) / (2.0 * SOFT));
++    }
++
++    vec3 material = applyTone(bicubic(backdropTex, (areaOrigin + p - backdropOrigin) * backdropScale, backdropBounds).rgb);
++    material += (noise(gl_FragCoord.xy) - 0.5) / 255.0;
++    fragColor = vec4(clamp(material * gain, 0.0, 1.0), 1.0) * cover * opacity;
++}
++)glsl";
++
++inline const std::string COMPOSITE = R"glsl(
++uniform sampler2D surfaceTex;
++uniform sampler2D fieldTex;
++uniform sampler2D backdropTex;
++uniform sampler2D shadowTex;
++uniform vec2 areaOrigin; // framebuffer pixel of the quad's corner
++uniform vec2 areaSize;
++uniform vec4 surfaceBox; // in quad pixels
++uniform vec2 backdropOrigin;
++uniform float backdropScale; // texels per pixel
++uniform vec4 backdropBounds;
++uniform int lensTaps;
++uniform float shadowScale;
++uniform vec4 shadowBounds;
++uniform vec4 rim; // top, bottom, side, inner half
++uniform float rimPx;
++uniform vec2 glow; // strength, depth in pixels
++uniform vec3 outline; // ends, sides, width in pixels
++uniform float shadow; // alpha
++uniform float opacity;
++
+ // Value of an edge facing `normal`, from its value at the top or bottom and at the sides. Edge
+ // light drops off quickly round a corner, so between the two only the weaker one is sure.
+ float facing(vec2 normal, float ends, float sides) {
+@@ -352,35 +413,69 @@ float facing(vec2 normal, float ends, float sides) {
+     return upright * ends + lateral * sides + (1.0 - upright - lateral) * min(ends, sides);
+ }
+ 
+-// Share of this pixel between two depths inside the edge.
+-float covered(float depth, float from, float to) {
+-    return max(min(depth + 0.5, to) - max(depth - 0.5, from), 0.0);
++// The edge is mixed as light, not as encoded values: mixed as values, a line about a pixel wide
++// looks heavier wherever it falls on two pixels, and a curve turns into a row of beads.
++const float GAMMA = 2.2;
++
++vec3 light(vec3 value) {
++    return pow(max(value, 0.0), vec3(GAMMA));
+ }
+ 
+-float noise(vec2 p) {
+-    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
++// The pixel is read through a smooth window this far to either side, the same for every direction
++// of an edge. Narrower shows steps, wider looks soft.
++const float WINDOW = 0.7;
++
++// Share of the pixel further in than a line, whose depth is counted from the pixel's centre.
++float within(float depth) {
++    return smoothstep(-WINDOW, WINDOW, depth);
++}
++
++float covered(float depth, float from, float to) {
++    return within(depth - from) - within(depth - to);
++}
++
++vec4 surfaceAt(vec2 p) {
++    return texture(surfaceTex, (clamp(p, surfaceBox.xy + 0.5, surfaceBox.zw - 0.5) + areaOrigin) / vec2(textureSize(surfaceTex, 0)));
++}
++
++vec3 backdropAt(vec2 p) {
++    return bicubic(backdropTex, (areaOrigin + p - backdropOrigin) * backdropScale, backdropBounds).rgb;
++}
++
++// A strong lens squeezes many pixels of the backdrop into one at the edge, so it takes several reads.
++vec3 refracted(vec2 p, vec2 normal, float bend) {
++    if (lensTaps < 2 || bend <= 0.0)
++        return backdropAt(p - normal * bend);
++    vec3 sum = vec3(0.0);
++    for (int i = 0; i < lensTaps; i++) {
++        vec2 from = p + normal * ((float(i) + 0.5) / float(lensTaps) - 0.5);
++        sum += backdropAt(from - normal * texture(fieldTex, from / vec2(textureSize(fieldTex, 0))).w);
++    }
++    return sum / float(lensTaps);
+ }
+ 
+ void main() {
+     vec2 p = v_texcoord * areaSize;
+     ivec2 pixel = ivec2(p);
+-    bool drawn = all(greaterThanEqual(p, surfaceBox.xy)) && all(lessThan(p, surfaceBox.zw));
+-    vec4 surface = drawn ? texelFetch(surfaceTex, pixel + ivec2(areaOrigin), 0) : vec4(0.0);
+-    float glass = readMask(surface).y;
+ 
+     vec4 field = texelFetch(fieldTex, pixel, 0);
+     float strength = min(length(field.yz), 1.0);
+     vec2 normal = strength > 0.0 ? field.yz / strength : vec2(0.0);
+     float depth = -field.x;
+-    float inside = clamp(depth + 0.5, 0.0, 1.0);
++    bool edge = strength > 0.0 && depth > -outline.z - WINDOW && depth < rimPx + WINDOW;
+ 
+-    float line = covered(depth, 0.0, 0.5 * rimPx) + rim.w * covered(depth, 0.5 * rimPx, rimPx);
++    // The client's own antialiasing gives way to the window above, so where it has begun take
++    // what the client painted just inside.
++    bool drawn = all(greaterThanEqual(p, surfaceBox.xy)) && all(lessThan(p, surfaceBox.zw));
++    vec4 surface = drawn ? texelFetch(surfaceTex, pixel + ivec2(areaOrigin), 0) : vec4(0.0);
++    if (edge && depth < 0.5)
++        surface = surfaceAt(p - normal * (1.2 - depth));
++    float glass = readMask(surface).y;
+ 
+     vec3 color = surface.rgb;
+     float alpha = min(surface.a + glass * (1.0 - maskAlpha), 1.0);
+     if (glass > 0.0) {
+-        vec2 from = areaOrigin + p - normal * field.w - backdropOrigin;
+-        vec3 material = applyTone(bicubic(backdropTex, from * backdropScale, backdropBounds).rgb);
++        vec3 material = applyTone(refracted(p, normal, field.w));
+         if (glow.y > 0.0 && strength > 0.0) {
+             float fall = pow(clamp(1.0 - depth / glow.y, 0.0, 1.0), 1.5);
+             material += glow.x * fall * facing(normal, 1.0, 0.0) * (1.0 - covered(depth, 0.0, rimPx));
+@@ -388,25 +483,36 @@ void main() {
+         color += glass * (material + (noise(gl_FragCoord.xy) - 0.5) / 255.0);
+     }
+ 
+-    // The rim is light added to whatever is painted at the edge, so it keeps the colour below. It
+-    // lies on the part of the pixel inside the outline; `strength` carries the client's fade, which `alpha` has too.
+-    if (line > 0.0 && alpha > 0.0) {
+-        float weight = facing(normal, normal.y < 0.0 ? rim.x : rim.y, rim.z);
+-        weight *= line / max(inside, 0.01) * min(strength * inside / alpha, 1.0);
+-        color = min(color + alpha * weight, vec3(alpha));
++    float dark = shadow > 0.0 && depth < WINDOW ? shadow * bicubic(shadowTex, p * shadowScale, shadowBounds).r : 0.0;
++    if (!edge || alpha <= 0.0) {
++        // the shadow fills what is left of the pixel, never the glass itself
++        float inside = clamp(depth + 0.5, 0.0, 1.0);
++        fragColor = vec4(color, alpha + (1.0 - max(inside, alpha)) * dark) * opacity;
++        return;
+     }
+ 
+-    // Outline and shadow fill what is left of the pixel, never the glass itself.
+-    float under = 0.0;
+-    if (inside < 0.999) {
+-        under = min(covered(-depth, 0.0, outline.z) / (1.0 - inside), 1.0) * facing(normal, outline.x, outline.y) * strength;
+-        if (shadow > 0.0) {
+-            float dark = bicubic(shadowTex, p * shadowScale, shadowBounds).r;
+-            under = 1.0 - (1.0 - under) * (1.0 - shadow * dark);
+-        }
+-    }
++    // From inside to outside: glass, the two halves of the rim, the outline, the bare backdrop. The
++    // rim is light added to whatever is painted at the edge, so it keeps the colour below.
++    vec3 body = color / alpha;
++    float lit = facing(normal, normal.y < 0.0 ? rim.x : rim.y, rim.z);
++    float inside = within(depth);
++    float outer  = covered(depth, 0.0, 0.5 * rimPx);
++    float inner  = covered(depth, 0.5 * rimPx, rimPx);
++    float line   = covered(depth, -outline.z, 0.0);
++    vec3 shape = light(min(body + lit, 1.0)) * outer + light(min(body + lit * rim.w, 1.0)) * inner + light(min(body, 1.0)) * max(inside - outer - inner, 0.0);
+ 
+-    fragColor = vec4(color, alpha + (1.0 - max(inside, alpha)) * under) * opacity;
++    float lineLight = pow(1.0 - facing(normal, outline.x, outline.y), GAMMA);
++    float behind = max(1.0 - inside - line, 0.0) + line * lineLight;
++    // `alpha` is the client's fade here, and the shadow already has it.
++    behind *= pow(1.0 - min(dark / alpha, 1.0), GAMMA);
++
++    // The framebuffer blends encoded values. Follow the mix of light at the backdrop's local
++    // average, and its slope there for what differs from that. Without glass in the pixel this is exact.
++    vec3 around = clamp(backdropAt(p), 0.004, 1.0);
++    vec3 mixed = pow(shape + behind * light(around), vec3(1.0 / GAMMA));
++    float past = behind * pow(dot(around, LUMA) / max(dot(mixed, LUMA), 0.004), GAMMA - 1.0);
++    past = min(past, 1.0);
++    fragColor = vec4(max(mixed - past * around, 0.0), 1.0 - past) * alpha * opacity;
+ }
+ )glsl";
+ 
+diff --git a/src/PluginConfig.cpp b/src/PluginConfig.cpp
+index beff90031a59..eb0ed5be0ef1 100644
+--- a/src/PluginConfig.cpp
++++ b/src/PluginConfig.cpp
+@@ -34,6 +34,7 @@ static void addConfigValue(HANDLE handle, const char* name, Default defaultValue
+ static int handleLuaPreset(lua_State* L);
+ static int handleLuaLayer(lua_State* L);
+ static int handleLuaMaterial(lua_State* L);
++static int handleLuaWindow(lua_State* L);
+ static int handleLuaConfig(lua_State* L);
+ 
+ std::optional<ELayerMaskMode> parseLayerMaskMode(std::string_view value) {
+@@ -262,6 +263,7 @@ void registerConfig(HANDLE handle) {
+     HyprlandAPI::addLuaFunction(handle, "hyprglass", "preset", handleLuaPreset);
+     HyprlandAPI::addLuaFunction(handle, "hyprglass", "layer", handleLuaLayer);
+     HyprlandAPI::addLuaFunction(handle, "hyprglass", "material", handleLuaMaterial);
++    HyprlandAPI::addLuaFunction(handle, "hyprglass", "window", handleLuaWindow);
+     HyprlandAPI::addLuaFunction(handle, "hyprglass", "config", handleLuaConfig);
+ }
+ 
+@@ -1123,10 +1125,71 @@ static int handleLuaMaterial(lua_State* L) {
+     return 0;
+ }
+ 
++// ── Lua window handler ───────────────────────────────────────────────────────
++
++static std::vector<SWindowGlassSettings> s_pendingWindows;
++
++static constexpr std::array<std::string_view, 4> WINDOW_SETTINGS       = {"material", "inactive", "mask", "popups"};
++static constexpr std::array<std::string_view, 2> WINDOW_POPUP_SETTINGS = {"material", "mask"};
++
++// window("org.gnome.Nautilus", { material = "sidebar", popups = { material = "menu" } })
++static int handleLuaWindow(lua_State* L) {
++    s_hyprglassCalledThisReload = true;
++
++    if (lua_gettop(L) != 2 || lua_type(L, 1) != LUA_TSTRING || !lua_istable(L, 2)) {
++        reportLuaError(L, "window", "expected a class pattern and a table of settings: hg.window(\"org.gnome.Nautilus\", { popups = { material = \"menu\" } })");
++        return 0;
++    }
++
++    SWindowGlassSettings entry;
++    entry.pattern = lua_tostring(L, 1);
++    try {
++        entry.matcher = std::regex(entry.pattern, std::regex::ECMAScript | std::regex::optimize);
++    } catch (const std::regex_error&) {
++        reportLuaError(L, "window", std::format("'{}' is not a regular expression", entry.pattern));
++        return 0;
++    }
++
++    lua_pushnil(L);
++    while (lua_next(L, 2) != 0) {
++        const std::string_view key = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
++        if (std::ranges::find(WINDOW_SETTINGS, key) == WINDOW_SETTINGS.end())
++            reportLuaError(L, "window", key.empty() ? std::format("ignoring non-string key for '{}'", entry.pattern) : std::format("unknown setting '{}' for '{}'", key, entry.pattern));
++        lua_pop(L, 1);
++    }
++
++    for (const auto& [key, target] : {std::pair{"material", &entry.material}, std::pair{"inactive", &entry.inactive}}) {
++        lua_getfield(L, 2, key);
++        if (lua_type(L, -1) == LUA_TSTRING && *lua_tostring(L, -1))
++            *target = lua_tostring(L, -1);
++        else if (!lua_isnil(L, -1))
++            reportLuaError(L, "window", std::format("'{}' for '{}' expects a name given to hg.material()", key, entry.pattern));
++        lua_pop(L, 1);
++    }
++
++    lua_getfield(L, 2, "mask");
++    if (const auto value = luaFiniteNumber(L, -1); value && *value >= 0.05 && *value <= 0.95)
++        entry.mask = static_cast<float>(*value);
++    else if (!lua_isnil(L, -1))
++        reportLuaError(L, "window", std::format("'mask' for '{}' expects a number from 0.05 to 0.95", entry.pattern));
++    lua_pop(L, 1);
++
++    lua_getfield(L, 2, "popups");
++    if (lua_istable(L, -1))
++        readSurfaceGlassSettings(L, lua_gettop(L), entry.pattern, "popups", WINDOW_POPUP_SETTINGS, entry.popups);
++    else if (!lua_isnil(L, -1))
++        reportLuaError(L, "window", std::format("'popups' for '{}' expects a table: popups = {{ material = \"menu\" }}", entry.pattern));
++    lua_pop(L, 1);
++
++    s_pendingWindows.push_back(std::move(entry));
++    return 0;
++}
++
+ void beginConfigReload() {
+     clearPendingPresets();
+     clearPendingLayers();
+     s_pendingMaterials.clear();
++    s_pendingWindows.clear();
+     s_hyprglassCalledThisReload = false;
+ }
+ 
+@@ -1175,7 +1238,9 @@ void commitPendingLayers() {
+         }
+     }
+     s_pendingLayers.clear();
+-    g_pGlobalState->materials = std::exchange(s_pendingMaterials, {});
++    g_pGlobalState->materials     = std::exchange(s_pendingMaterials, {});
++    g_pGlobalState->windowGlass   = std::exchange(s_pendingWindows, {});
++    ++g_pGlobalState->windowGlassGeneration;
+ }
+ 
+ void validateConfig() {
+diff --git a/src/PluginConfig.hpp b/src/PluginConfig.hpp
+index 97203ae7c21a..d04e2baca21e 100644
+--- a/src/PluginConfig.hpp
++++ b/src/PluginConfig.hpp
+@@ -5,6 +5,7 @@
+ #include <hyprland/src/config/shared/Types.hpp>
+ #include <hyprland/src/plugins/PluginAPI.hpp>
+ #include <optional>
++#include <regex>
+ #include <string>
+ #include <string_view>
+ #include <typeinfo>
+@@ -77,6 +78,16 @@ struct SLayerNamespaceSettings {
+     SSurfaceGlassSettings popups;
+ };
+ 
++// hg.window(): what the windows of one application paint a material's key on.
++struct SWindowGlassSettings {
++    std::string                pattern; // of the class, as given
++    std::regex                 matcher;
++    std::optional<std::string> material; // behind the whole window
++    std::optional<std::string> inactive; // the same while another window has the focus
++    float                      mask = Material::DEFAULT_MASK;
++    SSurfaceGlassSettings      popups;
++};
++
+ // Instrumentation mode (plugin:hyprglass:debug:mode). Isolates the render-pass
+ // cost from the GL pipeline cost for A/B measurement: hints_only skips all GL
+ // work in the pass elements while keeping their boundingBox/needsLiveBlur/
+@@ -548,7 +559,7 @@ void beginConfigReload();
+ // Swap pending data into active maps (reloaded callback). A reload that stopped before running
+ // any hyprglass.* call and failed keeps what the last good one committed.
+ void commitPendingPresets();
+-void commitPendingLayers();
++void commitPendingLayers(); // and hg.window(), hg.material()
+ 
+ // Validate config values and notify user of misconfigurations
+ void validateConfig();
+diff --git a/src/WindowGeometry.hpp b/src/WindowGeometry.hpp
+index d0d392783ee5..c191879296bb 100644
+--- a/src/WindowGeometry.hpp
++++ b/src/WindowGeometry.hpp
+@@ -53,4 +53,13 @@ namespace WindowGeometry {
+     return box;
+ }
+ 
++// Global-logical point renderWindow() places the window's popups from.
++[[nodiscard]] inline Vector2D popupOrigin(const PHLWINDOW& window) {
++    const auto workspace = window->m_workspace;
++    auto       origin    = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + window->presentation().floatingOffset() - window->backend().geometry().box.pos();
++    if (workspace && !(window->m_state & Desktop::View::WINDOW_STATE_PINNED))
++        origin += workspace->m_renderOffset->value();
++    return origin;
++}
++
+ } // namespace WindowGeometry
+diff --git a/src/main.cpp b/src/main.cpp
+index 70185cf8adad..e5898c451016 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -19,6 +19,7 @@
+ #include "RenderGuards.hpp"
+ #include "SubsurfaceGeometry.hpp"
+ 
++#include <hyprland/src/protocols/core/Subcompositor.hpp>
+ #include <hyprland/src/Compositor.hpp>
+ #include <hyprland/src/desktop/state/FadingOutState.hpp>
+ #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+@@ -43,6 +44,7 @@
+ #include <hyprutils/utils/ScopeGuard.hpp>
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <cstdlib>
+ #include <dlfcn.h>
+ #include <format>
+@@ -137,6 +139,15 @@ CGlassDecoration* glassDecorationFor(const PHLWINDOW& window) {
+     return nullptr;
+ }
+ 
++// The decoration of a window that may be closing: its snapshot is drawn after onCloseWindow().
++CGlassDecoration* closingGlassDecorationFor(const PHLWINDOW& window) {
++    for (const auto& decoration : window->presentation().decorations()) {
++        if (decoration->getDisplayName() == "HyprGlass")
++            return static_cast<CGlassDecoration*>(decoration.get());
++    }
++    return nullptr;
++}
++
+ // Hyprland skips window decorations when internal fullscreen mode is
+ // FSMODE_FULLSCREEN, queue the glass pass from RENDER_PRE_WINDOW to avoid double-queue.
+ // The caller has already gated on the real monitor pass and locked both handles.
+@@ -294,6 +305,8 @@ static void endWindowRender() {
+     dedupe.sink.clear();
+ }
+ 
++static void closeWindowPopup(Render::CRenderPass& pass);
++
+ static void onRenderStage(const Event::SRenderStageEvent event) {
+     if (!g_pGlobalState)
+         return;
+@@ -313,6 +326,9 @@ static void onRenderStage(const Event::SRenderStageEvent event) {
+             std::erase_if(g_pGlobalState->subsurfaceGlass, [](const auto& pair) { return pair.first.expired(); });
+             // same for a closed popup's glass: layer.closed covers only the layer
+             std::erase_if(g_pGlobalState->layerSurfaces, [](const auto& pair) { return pair.first.popup && !pair.second->popup(); });
++            // and a window's, whose popup may be shown again later over something else
++            std::erase_if(g_pGlobalState->layerSurfaces, [](const auto& pair) { return !pair.first.layer && !pair.second->contentMapped(); });
++            g_pGlobalState->windowPopupScope.reset();
+             if (event.context)
+                 beginXraySnapshotFrame(event.context->get());
+             break;
+@@ -325,7 +341,12 @@ static void onRenderStage(const Event::SRenderStageEvent event) {
+             if (event.context)
+                 beginWindowRender(event.context->get());
+             break;
+-        case RENDER_POST_WINDOW: endWindowRender(); break;
++        case RENDER_POST_WINDOW:
++            // normally closed by the popup's last surface
++            if (event.context && g_pGlobalState->windowPopupScope)
++                closeWindowPopup(g_pHyprRenderer->currentPass(*event.context));
++            endWindowRender();
++            break;
+         // defensive: both stages are past the last renderWindow of the frame, so
+         // a leaked guard is released and the sink drops its buffer references
+         case RENDER_POST_WINDOWS: g_pGlobalState->dedupe.resetEpoch(); break;
+@@ -526,7 +547,7 @@ static void hkRenderLayer(Render::IHyprRenderer* thisptr, Render::CRenderContext
+     // Prune dead layer surfaces whose weak_ptr has expired (layer was destroyed
+     // but never got a replacement at the same raw pointer address)
+     std::erase_if(g_pGlobalState->layerSurfaces, [](const auto& pair) {
+-        return !pair.second->getLayerSurface();
++        return !pair.second->ownerAlive();
+     });
+ 
+     // layers:enabled can be turned off by hyprctl eval without a config reload: the fields go with it
+@@ -720,6 +741,101 @@ static void bracketLayerPopup(Render::CRenderPass* pass, UP<IPassElement>&& el)
+     state->damageIfMoved();
+ }
+ 
++// The popup whose surface tree this one is in, at any depth.
++static SP<Desktop::View::CPopup> popupOf(SP<CWLSurfaceResource> surface) {
++    constexpr int MAX_TREE_DEPTH = 64;
++    for (int depth = 0; surface && surface->m_role->role() == SURFACE_ROLE_SUBSURFACE; ++depth) {
++        const auto subsurface = static_cast<CSubsurfaceRole*>(surface->m_role.get())->m_subsurface.lock();
++        if (!subsurface || depth >= MAX_TREE_DEPTH)
++            return nullptr;
++        surface = subsurface->m_parent.lock();
++    }
++    const auto wlSurface = surface ? Desktop::View::CWLSurface::fromResource(surface) : nullptr;
++    return wlSurface && wlSurface->view() ? Desktop::View::CPopup::fromView(wlSurface->view()) : nullptr;
++}
++
++// Surfaces of this tree that Hyprland queues an element for.
++static size_t drawnSurfaces(const SP<CWLSurfaceResource>& root) {
++    size_t count = 0;
++    root->breadthfirst(
++        [&count](SP<CWLSurfaceResource> surface, const Vector2D&, void*) {
++            if (surface->m_current.texture && surface->m_current.size.x >= 1 && surface->m_current.size.y >= 1)
++                ++count;
++        },
++        nullptr);
++    return count;
++}
++
++// The glass a window's popup gets now that the first surface of its tree is queued; null for none.
++static std::shared_ptr<CGlassLayerSurface> windowPopupState(const CSurfacePassElement::SRenderData& data, const SP<Desktop::View::CPopup>& popup) {
++    auto& states = g_pGlobalState->layerSurfaces;
++    if (g_pHyprRenderer->context().m_renderingSnapshot)
++        return takeSnapshotGlass([&](const auto& key) { return key.popup == popup.get(); });
++
++    const auto* decoration = glassDecorationFor(data.pWindow);
++    const auto* settings   = decoration ? decoration->windowSettings() : nullptr;
++    if (!settings || !settings->popups.material || g_pGlobalState->dedupe.guard || RenderGuards::isForeignRender(g_pHyprRenderer->context()) ||
++        g_pHyprRenderer->context().m_data.projectionType != Render::RPT_MONITOR) // a shared window, drawn at the origin of its own buffer
++        return nullptr;
++
++    auto& state = states[SGlobalState::SLayerGlassKey{nullptr, popup.get()}];
++    // a popup allocated where a dead one was
++    if (!state || state->popup() != popup)
++        state = std::make_shared<CGlassLayerSurface>(data.pWindow, popup);
++    return state->material() ? state : nullptr;
++}
++
++// Ends the open scope with the element that composites the popup back: without it the frame would
++// go on in the temp FBO.
++static void closeWindowPopup(Render::CRenderPass& pass) {
++    auto& scope = g_pGlobalState->windowPopupScope;
++    if (!scope)
++        return;
++    const auto closed = std::move(*scope);
++    scope.reset();
++    callOriginalRenderPassAdd(
++        &pass, makeUnique<CGlassLayerCompositeElement>(CGlassLayerCompositeElement::SGlassLayerCompositeData{closed.state, closed.alpha, CGlassLayerSurface::EMaskSource::MATERIAL}));
++    if (!g_pHyprRenderer->context().m_renderingSnapshot)
++        closed.state->damageIfMoved();
++}
++
++// A popup of a window: all the surfaces of its tree go between the pair of elements that send them
++// to the temp FBO and composite them back. Hyprland queues the tree in one go, with what lies
++// below the popup's own surface first.
++static bool bracketWindowPopup(Render::CRenderPass* pass, UP<IPassElement>& el) {
++    auto&      data  = static_cast<CSurfacePassElement*>(el.get())->m_data;
++    auto&      scope = g_pGlobalState->windowPopupScope;
++    const auto popup = popupOf(data.surface);
++    if (scope && scope->state->popup() != popup)
++        closeWindowPopup(*pass);
++    if (!scope) {
++        const auto root = popup && popup->wlSurface() ? popup->wlSurface()->resource() : nullptr;
++        if (!root)
++            return false;
++        const float alpha = std::clamp(data.alpha * data.fadeAlpha, 0.0f, 1.0f);
++        const auto  state = alpha < 0.001f ? nullptr : windowPopupState(data, popup);
++        if (!state)
++            return false;
++        scope = SGlobalState::SWindowPopupScope{state, alpha, drawnSurfaces(root)};
++        callOriginalRenderPassAdd(pass, makeUnique<CGlassLayerPassElement>(CGlassLayerPassElement::SGlassLayerPassData{state, alpha, false}));
++    }
++
++    data.blur           = false;
++    data.discardMode    = static_cast<uint8_t>(data.discardMode & ~DISCARD_ALPHA);
++    data.discardOpacity = 0.0f;
++    // The composite fades it together with its glass. One step below 1 looks the same, and keeps
++    // Hyprland from skipping what is behind an opaque popup that is still fading.
++    data.alpha     = scope->alpha < 1.0f ? std::nextafter(1.0f, 0.0f) : 1.0f;
++    data.fadeAlpha = 1.0f;
++    callOriginalRenderPassAdd(pass, std::move(el));
++
++    if (scope->remaining > 1)
++        --scope->remaining;
++    else
++        closeWindowPopup(*pass);
++    return true;
++}
++
+ static void hkRenderPassAdd(Render::CRenderPass* pass, UP<IPassElement>&& el) {
+     // Hot path: every pass element of every kind (windows, layers, popups,
+     // rects, cursors, snapshots...), on every monitor, every frame, funnels
+@@ -750,15 +866,11 @@ static void hkRenderPassAdd(Render::CRenderPass* pass, UP<IPassElement>&& el) {
+         return;
+     }
+ 
+-    // The snapshot a closing popup fades out from: its material goes with it.
+-    if (!g_pGlobalState->materials.empty() && g_pHyprRenderer->context().m_renderingSnapshot) {
+-        const auto& data      = static_cast<CSurfacePassElement*>(el.get())->m_data;
+-        const auto  wlSurface = data.popup && !data.pLS && data.surface ? Desktop::View::CWLSurface::fromResource(data.surface) : nullptr;
+-        const auto  popup     = wlSurface && wlSurface->view() ? Desktop::View::CPopup::fromView(wlSurface->view()) : nullptr;
+-        if (const auto state = popup ? takeSnapshotGlass([&](const auto& key) { return key.popup == popup.get(); }) : nullptr) {
+-            bracketMaterial(*pass, state, 1.0f, [&] { callOriginalRenderPassAdd(pass, std::move(el)); });
++    // Of a window, or of anything in the snapshot a closing popup fades out from.
++    if (!g_pGlobalState->materials.empty()) {
++        const auto& data = static_cast<CSurfacePassElement*>(el.get())->m_data;
++        if (data.popup && !data.pLS && (!g_pGlobalState->windowGlass.empty() || g_pHyprRenderer->context().m_renderingSnapshot) && bracketWindowPopup(pass, el))
+             return;
+-        }
+     }
+ 
+     // Feature off (never enabled, or turned off this session): skip every
+@@ -864,13 +976,14 @@ static void notifyRenderPassAddHookFailure() {
+ 
+     const auto& config      = g_pGlobalState->config;
+     const bool  subsurfaces = config.subsurfacesEnabled && **config.subsurfacesEnabled;
+-    const bool  popups      = anyPopupGlassConfigured(config, g_pGlobalState->layerNamespaceSettings);
++    const bool  popups      = anyPopupGlassConfigured(config, g_pGlobalState->layerNamespaceSettings) ||
++        std::ranges::any_of(g_pGlobalState->windowGlass, [](const auto& rule) { return rule.popups.material.has_value(); });
+     if (!subsurfaces && !popups)
+         return;
+ 
+-    const std::string_view disabled = subsurfaces && popups ? "subsurface item glass and layer popup glass disabled" :
++    const std::string_view disabled = subsurfaces && popups ? "subsurface item glass and popup glass disabled" :
+         subsurfaces                                         ? "subsurface item glass disabled" :
+-                                                              "layer popup glass disabled";
++                                                              "popup glass disabled";
+     const std::string_view reason   = g_pGlobalState->renderPassAddSymbolFound ? "symbol found, hook failed — possibly already hooked by another plugin" :
+                                                                                  "symbol not found";
+ 

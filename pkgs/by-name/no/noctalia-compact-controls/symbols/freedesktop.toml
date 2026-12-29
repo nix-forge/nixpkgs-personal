@@ -1,0 +1,1057 @@
+# Symbolic icons for GTK, Qt and other consumers of the freedesktop icon theme.
+# Same symbols as the shell; `-symbolic` is appended to every name.
+#
+# [icons.*] lists the standard names by context. [applications.*] and [toolkits.*]
+# at the end list, for each symbol, the further names that programs have for it.
+#
+# Symbols are Phosphor names or names from drawn.py, followed by
+#   .slash .fill .flip                crossed out, solid, mirrored
+#   .right .down .left                turned that way
+#   .tile .disc                       cut out of a solid square or circle
+#   +name                             with a second symbol in the corner
+#   :success :warning :error          in the colour of that state
+
+# Units trimmed from each side of the 256-unit box, so that icons fill the 16 px
+# cell like the ones they replace.
+margin = 10
+
+# Symbols that point along the text. They get a mirrored version for languages
+# written from right to left.
+directional = [
+  "arrow-bend-down-right",
+  "arrow-bend-double-up-left",
+  "arrow-bend-up-left",
+  "arrow-bend-up-right",
+  "arrow-left",
+  "arrow-right",
+  "arrow-square-out",
+  "arrow-u-up-left",
+  "arrow-u-up-right",
+  "caret-left",
+  "caret-line-left",
+  "caret-line-right",
+  "caret-right",
+  "list-bullets",
+  "list-checks",
+  "paper-plane-tilt",
+  "sidebar-simple",
+  "sidebar-simple.flip",
+  "sign-in",
+  "sign-out",
+  "text-indent",
+  "text-outdent",
+  "tree-view",
+]
+
+[icons.actions]
+action-unavailable = "prohibit"
+address-book-new = "address-book"
+application-exit = "sign-out"
+appointment-new = "calendar-plus"
+bookmark-new = "bookmark-simple"
+call-start = "phone"
+call-stop = "phone-x"
+camera-switch = "camera-rotate"
+chat-message-new = "chat-circle"
+color-select = "eyedropper"
+contact-new = "user-plus"
+document-edit = "pencil-simple"
+document-new = "file-plus"
+document-open = "folder-open"
+document-open-recent = "clock-counter-clockwise"
+document-print = "printer"
+document-print-preview = "file-magnifying-glass"
+document-properties = "sliders-horizontal"
+document-revert = "arrow-counter-clockwise"
+document-save = "download-simple"
+document-save-as = "file-arrow-down"
+document-send = "export"
+edit-clear = "x-circle.fill"
+edit-clear-all = "broom"
+edit-copy = "copy"
+edit-cut = "scissors"
+edit-delete = "trash"
+edit-find = "magnifying-glass"
+edit-find-replace = "swap"
+edit-paste = "clipboard-text"
+edit-redo = "arrow-u-up-right"
+edit-select = "cursor"
+edit-select-all = "selection-all"
+edit-undo = "arrow-u-up-left"
+find-location = "crosshair-simple"
+folder-new = "folder-plus"
+font-select = "text-aa"
+format-indent-less = "text-outdent"
+format-indent-more = "text-indent"
+format-justify-center = "text-align-center"
+format-justify-fill = "text-align-justify"
+format-justify-left = "text-align-left"
+format-justify-right = "text-align-right"
+format-text-bold = "text-b"
+format-text-italic = "text-italic"
+format-text-strikethrough = "text-strikethrough"
+format-text-underline = "text-underline"
+format-text-plaintext = "text-t"
+format-text-rich = "text-aa"
+go-bottom = "arrow-line-down"
+go-down = "caret-down"
+go-first = "caret-line-left"
+go-home = "house"
+go-jump = "arrow-bend-down-right"
+go-last = "caret-line-right"
+go-next = "caret-right"
+go-previous = "caret-left"
+go-top = "arrow-line-up"
+go-up = "caret-up"
+help-about = "info"
+info-outline = "info"
+insert-image = "image"
+insert-link = "link-simple"
+insert-object = "shapes"
+insert-text = "text-t"
+list-add = "plus"
+list-remove = "minus"
+list-remove-all = "broom"
+mail-forward = "arrow-bend-up-right"
+mail-mark-important = "flag"
+mail-mark-junk = "warning-octagon"
+mail-message-new = "note-pencil"
+mail-reply-all = "arrow-bend-double-up-left"
+mail-reply-sender = "arrow-bend-up-left"
+mail-send = "paper-plane-tilt"
+mail-send-receive = "arrows-clockwise"
+mark-location = "map-pin"
+media-eject = "eject.fill"
+media-playback-pause = "pause.fill"
+media-playback-start = "play.fill"
+media-playback-stop = "stop.fill"
+media-record = "record.fill"
+media-seek-backward = "rewind.fill"
+media-seek-forward = "fast-forward.fill"
+media-skip-backward = "skip-back.fill"
+media-skip-forward = "skip-forward.fill"
+media-view-subtitles = "subtitles"
+object-flip-horizontal = "flip-horizontal"
+object-flip-vertical = "flip-vertical"
+object-rotate-left = "arrow-counter-clockwise"
+object-rotate-right = "arrow-clockwise"
+object-select = "check"
+open-menu = "list"
+process-stop = "x-circle"
+selection-mode = "check-circle"
+send-to = "export"
+sidebar-show = "sidebar-simple"
+star-new = "star"
+system-log-out = "sign-out"
+system-reboot = "arrow-clockwise"
+system-run = "gear-six"
+system-search = "magnifying-glass"
+system-shutdown = "power"
+system-switch-user = "user-switch"
+tab-new = "plus"
+tools-check-spelling = "text-aa"
+value-decrease = "minus"
+value-increase = "plus"
+view-app-grid = "squares-four"
+view-conceal = "eye-slash"
+view-continuous = "rows"
+view-dual = "columns"
+view-fullscreen = "arrows-out-simple"
+view-grid = "squares-four"
+view-list = "list-bullets"
+view-list-bullet = "list-bullets"
+view-list-ordered = "list-numbers"
+view-more = "dots-three-vertical"
+view-more-horizontal = "dots-three"
+view-paged = "file"
+view-pin = "push-pin"
+view-refresh = "arrow-clockwise"
+view-restore = "arrows-in-simple"
+view-reveal = "eye"
+view-sort-ascending = "sort-ascending"
+view-sort-descending = "sort-descending"
+zoom-fit-best = "corners-out"
+zoom-in = "magnifying-glass-plus"
+zoom-original = "magnifying-glass"
+zoom-out = "magnifying-glass-minus"
+external-link = "arrow-square-out"
+adw-external-link = "arrow-square-out"
+adw-entry-apply = "check"
+adw-entry-edit = "pencil-simple"
+adw-expander-arrow = "caret-down"
+adw-sidebar = "sidebar-simple"
+adw-tab-new = "plus"
+adw-mail-send = "paper-plane-tilt"
+adw-tab-unpin = "push-pin-slash"
+share = "export"
+pin-location = "push-pin"
+loupe-large = "magnifying-glass"
+funnel-outline = "funnel-simple"
+edit = "pencil-simple"
+cross-small = "x"
+crop = "crop"
+eraser = "eraser"
+
+[icons.categories]
+applications-engineering = "wrench"
+applications-games = "game-controller"
+applications-graphics = "paint-brush"
+applications-multimedia = "music-notes"
+applications-science = "flask"
+applications-system = "gear-six"
+applications-utilities = "wrench"
+emoji-activities = "soccer-ball"
+emoji-body = "hand-waving"
+emoji-flags = "flag"
+emoji-food = "orange-slice"
+emoji-nature = "leaf"
+emoji-objects = "lightbulb"
+emoji-people = "smiley"
+emoji-recent = "clock"
+emoji-symbols = "heart"
+emoji-travel = "airplane-tilt"
+preferences-other = "sliders-horizontal"
+preferences-system = "gear-six"
+system-help = "question"
+
+[icons.devices]
+ac-adapter = "plug"
+audio-card = "speaker-hifi"
+audio-headphones = "headphones"
+audio-headset = "headset"
+audio-input-microphone = "mic"
+audio-speakers = "speaker-hifi"
+auth-fingerprint = "fingerprint"
+auth-face = "user-focus"
+battery = "battery-4"
+bluetooth = "bluetooth"
+camera-photo = "camera"
+camera-video = "video-camera"
+camera-web = "webcam"
+computer = "monitor"
+display-projector = "projector-screen"
+drive-harddisk = "hard-drive"
+drive-harddisk-solidstate = "hard-drive"
+drive-harddisk-system = "hard-drive"
+drive-harddisk-usb = "hard-drive"
+drive-multidisk = "hard-drives"
+drive-optical = "disc"
+drive-removable-media = "usb"
+input-gaming = "game-controller"
+input-keyboard = "keyboard"
+input-mouse = "mouse-simple"
+input-tablet = "pencil-circle"
+input-touchpad = "touchpad"
+media-flash = "sim-card"
+media-floppy = "floppy-disk"
+media-optical = "disc"
+media-optical-cd = "disc"
+media-optical-dvd = "disc"
+media-removable = "usb"
+modem = "broadcast"
+network-cellular = "cell-signal-full"
+network-wired = "ethernet"
+network-wireless = "wifi-3"
+phone = "device-mobile"
+# The base theme draws these four as the vendor's hardware, or with its logo.
+phone-apple-iphone = "device-mobile"
+computer-apple-ipad = "device-tablet"
+multimedia-player-apple-ipod-touch = "music-notes"
+multimedia-player-ipod-mini-blue = "music-notes"
+printer = "printer"
+printer-network = "printer"
+scanner = "scan"
+tablet = "device-tablet"
+thunderbolt = "lightning"
+tv = "television-simple"
+video-display = "monitor"
+video-single-display = "monitor"
+video-joined-displays = "devices"
+
+[icons.legacy]
+accessories-calculator = "calculator"
+accessories-character-map = "text-aa"
+accessories-text-editor = "note-pencil"
+applets-screenshooter = "viewfinder"
+battery-empty = "battery-0"
+battery-full = "battery-4"
+battery-full-charged = "battery-plugged"
+battery-full-charging = "battery-charging"
+battery-good = "battery-3"
+battery-good-charging = "battery-charging"
+battery-low-charging = "battery-charging"
+emblem-important = "warning-circle"
+emblem-system = "gear-six"
+gnome-power-manager = "lightning"
+help-browser = "question"
+help-contents = "question"
+help-faq = "question"
+multimedia-volume-control = "speaker-3"
+preferences-color = "palette"
+preferences-desktop-accessibility = "person-arms-spread"
+preferences-desktop-appearance = "circle-half.fill"
+preferences-desktop-apps = "squares-four"
+preferences-desktop-display = "monitor"
+preferences-desktop-font = "text-aa"
+preferences-desktop-keyboard = "keyboard"
+preferences-desktop-keyboard-shortcuts = "keyboard"
+preferences-desktop-locale = "globe"
+preferences-desktop-multitasking = "browsers"
+preferences-desktop-remote-desktop = "monitor-arrow-up"
+preferences-desktop-screensaver = "lock-simple"
+preferences-desktop-wallpaper = "image"
+preferences-system-details = "info"
+preferences-system-devices = "devices"
+preferences-system-network = "ethernet"
+preferences-system-notifications = "bell"
+preferences-system-privacy = "hand-palm"
+preferences-system-search = "magnifying-glass"
+preferences-system-sharing = "share-network"
+preferences-system-time = "clock"
+system-file-manager = "folder"
+system-software-install = "package"
+system-users = "users"
+text-editor = "note-pencil"
+user-info = "user"
+utilities-terminal = "terminal-window"
+web-browser = "globe"
+
+[icons.mimetypes]
+application-certificate = "certificate"
+application-x-addon = "puzzle-piece"
+application-x-executable = "gear-six"
+audio-x-generic = "music-note"
+font-x-generic = "text-aa"
+image-x-generic = "image"
+inode-directory = "folder"
+package-x-generic = "package"
+text-x-generic = "file-text"
+video-x-generic = "film-strip"
+x-office-address-book = "address-book"
+x-office-calendar = "calendar-blank"
+x-office-document = "file-text"
+x-office-drawing = "paint-brush"
+x-office-presentation = "presentation"
+x-office-spreadsheet = "table"
+
+[icons.places]
+folder = "folder"
+folder-apple = "folder"
+folder-documents = "file-text"
+folder-download = "arrow-circle-down"
+folder-drag-accept = "folder-open"
+folder-music = "music-notes"
+folder-pictures = "image"
+folder-projects = "folder"
+folder-publicshare = "share-network"
+folder-remote = "cloud"
+folder-saved-search = "magnifying-glass"
+folder-templates = "file-dashed"
+folder-videos = "film-strip"
+network-server = "computer-tower"
+network-workgroup = "globe"
+start-here = "nixos"
+user-bookmarks = "bookmark-simple"
+user-desktop = "desktop"
+user-home = "house"
+user-trash = "trash"
+
+[icons.status]
+airplane-mode = "airplane-tilt"
+airplane-mode-disabled = "airplane-tilt.slash"
+alarm = "alarm"
+appointment-soon = "calendar-dot"
+appointment-missed = "calendar-x"
+audio-volume-high = "speaker-3"
+audio-volume-low = "speaker-1"
+audio-volume-medium = "speaker-2"
+audio-volume-muted = "speaker-mute"
+audio-volume-overamplified = "speaker-3"
+avatar-default = "user"
+battery-action = "battery-plugged"
+battery-caution = "battery-alert"
+battery-low = "battery-1"
+battery-missing = "battery-0"
+bluetooth-acquiring = "bluetooth"
+bluetooth-active = "bluetooth-connected"
+bluetooth-disabled = "bluetooth-slash"
+bluetooth-disconnected = "bluetooth-x"
+bluetooth-hardware-disabled = "bluetooth-slash"
+call-incoming = "phone-incoming"
+call-missed = "phone-x"
+call-outgoing = "phone-outgoing"
+camera-disabled = "camera-slash"
+camera-hardware-disabled = "camera-slash"
+changes-allow = "lock-simple-open"
+changes-prevent = "lock-simple"
+channel-insecure = "lock-simple-open"
+channel-secure = "lock-simple"
+computer-fail = "warning"
+content-loading = "dots-three"
+daytime-sunrise = "sunrise"
+daytime-sunset = "sunset"
+dialog-error = "x-circle"
+dialog-information = "info"
+dialog-password = "key"
+dialog-question = "question"
+dialog-warning = "warning"
+display-brightness = "sun-max"
+folder-open = "folder-open"
+folder-visiting = "folder-open"
+image-loading = "image"
+image-missing = "image-broken"
+keyboard-brightness = "sun-horizon"
+location-services-active = "navigation-arrow"
+location-services-disabled = "navigation-arrow.slash"
+mail-attachment = "paperclip"
+mail-read = "envelope-open"
+mail-replied = "arrow-bend-up-left"
+mail-unread = "envelope"
+media-playlist-consecutive = "arrow-right"
+media-playlist-repeat = "repeat"
+media-playlist-repeat-song = "repeat-once"
+media-playlist-shuffle = "shuffle"
+microphone-disabled = "mic-off"
+microphone-hardware-disabled = "mic-off"
+microphone-sensitivity-high = "mic"
+microphone-sensitivity-low = "mic"
+microphone-sensitivity-medium = "mic"
+microphone-sensitivity-muted = "mic-off"
+network-cellular-disabled = "cell-signal-slash"
+network-cellular-offline = "cell-signal-slash"
+network-cellular-signal-excellent = "cell-signal-full"
+network-cellular-signal-good = "cell-signal-high"
+network-cellular-signal-ok = "cell-signal-medium"
+network-cellular-signal-weak = "cell-signal-low"
+network-cellular-signal-none = "cell-signal-none"
+network-error = "warning"
+network-offline = "ethernet-off"
+network-receive = "arrow-down"
+network-transmit = "arrow-up"
+network-transmit-receive = "arrows-down-up"
+network-vpn = "lock-simple"
+network-vpn-acquiring = "lock-simple"
+network-vpn-disabled = "lock-simple-open"
+network-vpn-disconnected = "lock-simple-open"
+network-wired-acquiring = "ethernet"
+network-wired-disconnected = "ethernet-off"
+network-wired-no-route = "ethernet"
+network-wireless-acquiring = "wifi-3"
+network-wireless-connected = "wifi-3"
+network-wireless-disabled = "wifi-off"
+network-wireless-encrypted = "lock-simple"
+network-wireless-hardware-disabled = "wifi-off"
+network-wireless-hotspot = "broadcast"
+network-wireless-no-route = "wifi-alert"
+network-wireless-offline = "wifi-off"
+network-wireless-signal-excellent = "wifi-3"
+network-wireless-signal-good = "wifi-3"
+network-wireless-signal-ok = "wifi-2"
+network-wireless-signal-weak = "wifi-1"
+network-wireless-signal-none = "wifi-0"
+night-light = "moon"
+night-light-disabled = "moon.slash"
+non-starred = "star"
+notifications-disabled = "bell-slash"
+power-profile-balanced = "scales"
+power-profile-performance = "speedometer"
+power-profile-power-saver = "leaf"
+printer-error = "warning"
+printer-printing = "printer"
+printer-warning = "warning"
+rotation-allowed = "device-rotate"
+rotation-locked = "lock-simple"
+screen-shared = "shared-screen"
+security-high = "shield-check"
+security-low = "shield-warning"
+security-medium = "shield"
+semi-starred = "star-half"
+software-update-available = "download-simple"
+software-update-urgent = "warning-circle"
+starred = "star.fill"
+system-lock-screen = "lock-simple"
+task-due = "check-circle"
+task-past-due = "warning-circle"
+touchpad-disabled = "touchpad.slash"
+user-available = "check-circle"
+user-trash-full = "trash.fill"
+weather-clear = "sun"
+weather-clear-night = "moon-stars"
+weather-few-clouds = "cloud-sun"
+weather-few-clouds-night = "cloud-moon"
+weather-fog = "cloud-fog"
+weather-overcast = "cloud"
+weather-severe-alert = "warning"
+weather-showers = "cloud-rain"
+weather-showers-scattered = "cloud-rain"
+weather-snow = "cloud-snow"
+weather-storm = "cloud-lightning"
+weather-tornado = "tornado"
+weather-windy = "wind"
+
+[icons.ui]
+list-drag-handle = "dots-six-vertical"
+pan-down = "caret-down"
+pan-end = "caret-right"
+pan-start = "caret-left"
+pan-up = "caret-up"
+window-close = "x"
+window-maximize = "corners-out"
+window-minimize = "minus"
+window-new = "app-window"
+window-restore = "corners-in"
+
+# Names only some programs use. GTK looks here before it uses the drawing a program
+# brings along, so these replace it.
+
+[applications.editing]
+arrow-clockwise = [
+  "adw-rotate-cw",
+  "arrow-circular-top-right",
+  "password-generator-refresh",
+]
+arrow-counter-clockwise = ["adw-rotate-acw", "arrow-counterclockwise-regular"]
+arrow-u-up-left = ["arrow-hook-left-horizontal2", "arrow-undo-filled"]
+arrow-u-up-right = ["arrow-redo-filled", "arrow-turn-right-horizontal2"]
+check = [
+  "apply-crop",
+  "check",
+  "check-plain",
+  "checkmark",
+  "checkmark-regular",
+  "checkmark-small",
+  "emblem-ok",
+  "file-operation-finished",
+  "theme-check",
+]
+check-circle = [
+  "check-outlined",
+  "emblem-default",
+  "ephy-download-done",
+  "pwvucontrol-check-round-outline",
+]
+"check-circle.fill" = ["background-selected"]
+copy = ["copy-regular"]
+crop = ["crop-filled"]
+download-simple = ["save-regular", "system-update"]
+eraser = ["eraser4", "remove-custom-icon"]
+magnifying-glass-plus = ["ephy-loupe-plus", "zoom-toggle"]
+minus = ["dash", "minus-large"]
+pencil-simple = ["pen-regular", "pencil"]
+plus = ["plus-large"]
+printer = ["image-print"]
+scissors = ["cut", "cut-large"]
+trash = ["recycling-bin"]
+file-arrow-down = ["save-multiple-regular"]
+x = [
+  "cancel-operation",
+  "dismiss-regular",
+  "file-operation-cancelled",
+  "overview-remove-item",
+]
+"x-circle.fill" = ["edit-clear-rtl"]
+
+[applications.arrows]
+arrow-circle-down = ["ephy-download"]
+arrow-left = ["arrow1-left"]
+arrow-line-up = ["list-high-priority"]
+arrow-right = ["arrow-next", "arrow1-right"]
+arrow-up-left = ["arrow2-top-left"]
+arrow-up-right = ["arrow-up-right-filled", "arrow2-top-right"]
+arrows-down-up = ["route-reverse"]
+arrow-square-out = ["ephy-open-link"]
+caret-right = ["right-large"]
+
+[applications.view]
+"arrows-in-line-vertical" = ["ca.desrt.dconf-editor.small-rows"]
+"arrows-out-line-vertical" = ["ca.desrt.dconf-editor.big-rows"]
+bullet = ["bullet", "circle-small", "document-modified"]
+chart-donut = ["view-ringschart"]
+circle-notch = ["process-working"]
+corners-out = ["page-fit-regular"]
+detective = ["private-mode"]
+eye = [
+  "ephy-eye-open-negative-filled",
+  "eye-open-negative-filled",
+  "layer-visible",
+  "visible",
+]
+eye-slash = ["eye-not-looking", "layer-not-visible"]
+"folder+magnifying-glass" = ["nautilus-folder-search"]
+funnel-simple = ["nautilus-search-filters"]
+gear-six = ["cog-wheel", "cogged-wheel", "settings"]
+layout = ["view-treemap"]
+list-bullets = ["calendar-agenda", "outline", "processes"]
+magnifying-glass = ["yelp-page-search"]
+push-pin = ["overview-pin-item"]
+resize = ["resize-large-regular"]
+sidebar-simple = ["adw-sidebar-rtl"]
+"sidebar-simple.flip" = ["view-sidebar-end"]
+sliders-horizontal = [
+  "ephy-permission-generic",
+  "ephy-site-menu-button",
+  "nautilus-file-chooser-options",
+]
+square = ["adw-tab-counter"]
+square-infinity = ["adw-tab-overflow"]
+squares-four = ["grid-large"]
+text-align-left = ["view-wrapped"]
+viewfinder = ["adw-screenshot"]
+
+# Marks on the icon of a file, over a picture of any colour.
+[applications.emblems]
+"arrow-up-right.tile" = ["emblem-link", "emblem-symbolic-link", "symbolic-link"]
+"arrows-clockwise.tile" = ["emblem-synchronizing"]
+"lock-simple.tile" = ["emblem-readonly", "readonly"]
+"x.tile" = ["emblem-not-accessible", "not-accessible"]
+
+# Papers, Satty and Text Editor.
+[applications.annotation]
+"arrows-horizontal.disc" = ["bidirectional-arrow"]
+chat-text = ["chat-bubble-text"]
+circle = ["circle-regular"]
+cursor = ["cursor-regular"]
+cursor-text = ["text-insert"]
+"drop-half.fill" = ["drop-regular"]
+highlighter = ["highlight-regular", "marker"]
+lock-simple = ["document-admin"]
+minus-circle = ["circle-line-filled"]
+number-circle-one = ["number-circle-1-regular"]
+paint-bucket = ["paint-bucket-regular"]
+"paint-bucket.fill" = ["paint-bucket-filled"]
+palette = ["color", "color-regular"]
+pen-0 = ["stroke-0"]
+pen-1 = ["stroke-1"]
+pen-2 = ["stroke-2"]
+pen-3 = ["stroke-3"]
+quotes = ["quotation"]
+radio-button = ["circle-anchor-center"]
+rectangle = ["rectangle-landscape-regular"]
+signature = ["signature"]
+square = ["checkbox-unchecked-regular", "square-regular"]
+"square.fill" = ["square-filled"]
+text-aa = ["rich-text", "text-font-regular"]
+text-squiggly = ["text-squiggly"]
+text-strikethrough = ["text-strikethrough"]
+text-t = ["text-case-title-regular"]
+"text-t.tile" = ["text-highlight"]
+text-underline = ["text-underline"]
+"x-circle.fill" = ["cross-large-circle-filled"]
+
+# Loupe, Snapshot, Simple Scan and Showtime.
+[applications.pictures]
+camera = ["photo-camera"]
+camera-rotate = ["cameras", "pick-camera-alt2"]
+dial-high = ["speedometer2"]
+dial-low = ["speedometer4"]
+dial-middle = ["speedometer3"]
+files = ["scan-type-adf"]
+flip-horizontal = ["edit-mirror-horizontally"]
+flip-vertical = ["edit-mirror-vertically"]
+frame-corners = ["aspect-ratio"]
+frame-16to9 = ["aspect-ratio-16to9"]
+frame-3to2 = ["aspect-ratio-3to2"]
+frame-4to3 = ["aspect-ratio-4to3", "page-orientation-landscape"]
+frame-5to4 = ["aspect-ratio-5to4"]
+frame-square = ["aspect-ratio-square"]
+frame-portrait = ["page-orientation-portrait"]
+image = ["aspect-ratio-original", "image-round"]
+selection = ["aspect-ratio-free"]
+skip-back-ten = ["skip-backwards-10"]
+skip-forward-ten = ["skip-forward-10"]
+timer = ["camera-timer", "scan-type-batch"]
+video-camera = ["video-camera"]
+
+[applications.sound]
+disc = ["media-optical-cd-audio"]
+ear-slash = ["deaf"]
+mic = ["pwvucontrol-microphone"]
+microphone-stage = ["music-artist"]
+music-note = ["music-note", "music-note-outline"]
+music-notes = ["library-music"]
+playlist = ["music-playlist"]
+sign-in = ["input"]
+sign-out = ["output"]
+speaker-3 = ["ephy-audio-playing", "pwvucontrol-speakers"]
+speaker-hifi = ["audio-subwoofer", "soundcard", "subwoofer"]
+speaker-mute = ["ephy-audio-muted"]
+speaker-at-center = ["audio-speaker-center"]
+speaker-at-center-back = ["audio-speaker-center-back"]
+speaker-at-front-left-of-center = ["audio-speaker-front-left-of-center"]
+speaker-at-front-right-of-center = ["audio-speaker-front-right-of-center"]
+speaker-at-left = ["audio-speaker-left"]
+speaker-at-left-back = ["audio-speaker-left-back"]
+speaker-at-left-side = ["audio-speaker-left-side"]
+speaker-at-right = ["audio-speaker-right"]
+speaker-at-right-back = ["audio-speaker-right-back"]
+speaker-at-right-side = ["audio-speaker-right-side"]
+
+[applications.time]
+alarm = ["alarm-centered"]
+bell = ["add-reminder", "bell-outline", "ephy-permission-notifications"]
+bell-slash = ["bell-outline-none"]
+calendar-blank = ["calendar"]
+calendar-dot = ["calendar-today"]
+calendar-dots = ["calendar-month"]
+calendar-week = ["calendar-week"]
+clock = ["clock-alt", "weather-hourly"]
+clock-counter-clockwise = ["document-open-rerecent"]
+hourglass = ["sand-watch"]
+hourglass-medium = ["timer"]
+slideshow = ["slideshow"]
+thermometer-simple = ["temperature"]
+timer = ["stopwatch"]
+
+[applications.people]
+cake = ["birthday"]
+chat = ["chat"]
+confetti = ["anniversary"]
+device-mobile = ["smartphone"]
+globe = ["globe", "globe-centered", "website"]
+map-trifold = ["map"]
+note = ["note"]
+phone = ["phone-oldschool"]
+smiley = ["face-smile", "face-smile-big", "sentiment-satisfied"]
+smiley-meh = ["face-uncertain"]
+smiley-sad = ["face-sad"]
+user = ["adw-avatar-default"]
+user-circle-dashed = ["user-not-tracked"]
+
+[applications.characters]
+arrow-right = ["characters-arrow"]
+asterisk = ["characters-bullet"]
+currency-dollar = ["characters-currency"]
+quotes = ["characters-punctuation"]
+shapes = ["characters-picture"]
+sigma = ["characters-math"]
+text-aa = ["characters-latin"]
+
+# Web, Connections, Console, Disks and Blueman.
+[applications.system]
+arrow-fat-line-up = ["caps-lock"]
+books = ["ephy-library"]
+bug = ["yelp-page-problem"]
+camera = ["ephy-permission-camera"]
+computer-tower = ["status-remote"]
+cube = ["status-playbox"]
+device-rotate = ["adw-adaptive-preview"]
+file = ["orientation-portrait", "paper"]
+"file.down" = ["orientation-portrait-inverse"]
+"file.left" = ["orientation-landscape"]
+"file.right" = ["orientation-landscape-inverse"]
+file-text = ["emblem-documents", "yelp-page"]
+film-strip = ["yelp-page-video"]
+fingerprint = ["fingerprint-detection", "fingerprint2"]
+"fingerprint+check:success" = ["fingerprint-detection-complete"]
+"fingerprint+alert:warning" = ["fingerprint-detection-warning"]
+gauge = ["resources"]
+globe = ["ephy-globe-alt2", "ephy-webpage", "network-computer", "web-watermark"]
+heart = ["ephy-heart"]
+"heart.fill" = ["ephy-heart-filled"]
+joystick = ["input-pointing-stick"]
+key = ["blueman-pair", "password-generator", "status-privileged"]
+leaf = ["power-saving"]
+lightbulb = ["yelp-page-tip"]
+list-checks = ["yelp-page-task"]
+lock-simple = ["lock-small"]
+mic = ["ephy-permission-microphone"]
+moon = ["gnome-disks-state-standby"]
+mouse-left-click = ["mouse-primary-click"]
+mouse-right-click = ["mouse-secondary-click"]
+cursor-click = ["mouse-test-click"]
+mouse-scroll = ["mouse-test-scroll"]
+navigation-arrow = ["ephy-permission-location"]
+box-arrow-up = ["archive-extract"]
+paper-plane-tilt = ["blueman-send"]
+prohibit = ["blueman-block"]
+puzzle-piece = ["puzzle-piece"]
+qr-code = ["qr-code"]
+question = ["question-round"]
+scales = ["license"]
+selection = ["adw-tab-icon-missing"]
+shield = ["ephy-shield-half"]
+shield-check = ["blueman-trust", "ephy-shield-safe"]
+shield-slash = ["blueman-untrust"]
+sign-out = ["adw-application-exit"]
+star = ["ephy-non-starred"]
+"star.fill" = ["ephy-starred"]
+tag = ["ephy-bookmark-tag"]
+terminal-window = ["status-regular"]
+app-window = ["yelp-page-ui"]
+"warning:warning" = ["warning-small"]
+
+# The signs of places on the map.
+[applications.maps]
+airplane-tilt = ["flying"]
+bank = ["bank", "museum"]
+barbell = ["weight2"]
+baseball = ["baseball"]
+bed = ["bed"]
+beer-stein = ["pub"]
+bicycle = ["bicycle-parking"]
+boat = ["ferry"]
+book-open = ["open-book"]
+books = ["library"]
+bread = ["bread"]
+briefcase = ["briefcase"]
+building-office = ["building"]
+buildings = ["town"]
+bus = ["bus", "trolley-bus"]
+cable-car = ["cablecar", "funicular", "gondola"]
+campfire = ["barbecue"]
+car = ["driving"]
+cat = ["cat"]
+charging-station = ["ev"]
+city = ["city"]
+coffee = ["cafe"]
+compass = ["explore2-large"]
+cross = ["tomb"]
+currency-circle-dollar = ["coin"]
+devices = ["phonelink2"]
+dog = ["dog"]
+drop = ["drinking-fountain"]
+fire-truck = ["firefighter"]
+flag = ["flag-outline-thick"]
+"flag.fill" = ["flag-filled"]
+football = ["football-american"]
+fork-knife = ["restaurant"]
+game-controller = ["gamepad"]
+gas-pump = ["fuel"]
+globe-hemisphere-west = ["earth"]
+golf = ["golf"]
+graduation-cap = ["school"]
+hamburger = ["fast-food"]
+hammer = ["build-alt"]
+handshake = ["meeting"]
+headphones = ["headphones"]
+hockey = ["hockey"]
+horse = ["horse"]
+hospital = ["hospital"]
+ice-cream = ["icecream-cone"]
+key = ["key2"]
+knife = ["salami"]
+leaf = ["leaf"]
+letter-circle-h = ["hospital-sign"]
+letter-circle-p = ["parking-sign"]
+mailbox = ["post-box"]
+map-pin = ["map-marker"]
+martini = ["bar"]
+mask-happy = ["theater"]
+money = ["money"]
+mountains = ["mountain"]
+newspaper = ["newspaper"]
+north = ["navigate-north"]
+paint-brush = ["brush"]
+park = ["bench"]
+path = ["route-button", "route-button-lht"]
+paw-print = ["penguin"]
+person-simple-bike = ["cycling"]
+person-simple-walk = ["walking"]
+pill = ["pharmacy"]
+pinwheel = ["playground3"]
+barricade = ["gate"]
+plant = ["sprout"]
+scissors = ["barber"]
+shield-star = ["police-badge2"]
+shopping-cart = ["shopping-cart"]
+signpost = ["explore"]
+sign-out = ["exit"]
+soccer-ball = ["football"]
+stack = ["layers-button"]
+stairs = ["steps"]
+star = ["favorite", "unstarred"]
+stethoscope = ["doctor"]
+storefront = ["shop"]
+subway = ["subway"]
+t-shirt = ["clothing-store"]
+taxi = ["taxi"]
+tennis-ball = ["tennis"]
+ticket = ["ticket"]
+toilet = ["toilets"]
+"toilet.slash" = ["no-toilets"]
+tooth = ["dentist"]
+train = ["train"]
+train-regional = ["steam-train"]
+train-simple = ["monorail"]
+tram = ["tram"]
+tree = ["tree-circle"]
+warning = ["warning"]
+wheelchair = ["wheelchair"]
+"wheelchair.slash" = ["no-wheelchair"]
+"wheelchair+alert" = ["wheelchair-limited"]
+wine = ["drinks"]
+wrench = ["wrench-wide"]
+
+[applications.directions]
+arrow-up = ["maps-direction-continue"]
+arrow-u-left-down = ["maps-direction-u-turn-left"]
+arrow-u-right-down = ["maps-direction-u-turn-right"]
+elevator = ["maps-direction-elevator"]
+road-keep-right = ["maps-direction-keep-right"]
+"road-keep-right.flip" = ["maps-direction-keep-left"]
+road-right = ["maps-direction-right"]
+"road-right.flip" = ["maps-direction-left"]
+road-sharp-right = ["maps-direction-sharpright"]
+"road-sharp-right.flip" = ["maps-direction-sharpleft"]
+road-slight-right = ["maps-direction-slightright"]
+"road-slight-right.flip" = ["maps-direction-slightleft"]
+roundabout = ["maps-direction-roundabout"]
+
+# The pages of Settings.
+[applications.settings]
+at = ["goa-account", "org.gnome.Settings-online-accounts"]
+bell = ["org.gnome.Settings-notifications"]
+bluetooth = ["org.gnome.Settings-bluetooth"]
+browsers = ["org.gnome.Settings-multitasking"]
+camera = ["org.gnome.Settings-camera-access"]
+cell-signal-full = ["org.gnome.Settings-mobile-network"]
+"circle-half.fill" = ["org.gnome.Settings-appearance"]
+clock = ["org.gnome.Settings-time"]
+cursor-click = ["org.gnome.Settings-accessibility-pointing"]
+ear = ["org.gnome.Settings-accessibility-hearing"]
+ethernet = ["org.gnome.Settings-network"]
+eye = ["org.gnome.Settings-accessibility-seeing"]
+flower-lotus = ["org.gnome.Settings-wellbeing"]
+gear-six = ["org.gnome.Settings-system"]
+globe = ["org.gnome.Settings-region"]
+hand-palm = ["org.gnome.Settings-privacy"]
+hourglass-medium = ["org.gnome.Settings-screen-time"]
+info = ["org.gnome.Settings-about"]
+keyboard = [
+  "org.gnome.Settings-accessibility-typing",
+  "org.gnome.Settings-keyboard",
+]
+lightning = ["org.gnome.Settings-thunderbolt-access"]
+lock-simple = ["org.gnome.Settings-screen-lock"]
+magnifying-glass = ["org.gnome.Settings-search"]
+magnifying-glass-plus = ["org.gnome.Settings-accessibility-zoom"]
+monitor = ["org.gnome.Settings-display"]
+monitor-arrow-up = [
+  "org.gnome.Settings-desktop-sharing",
+  "org.gnome.Settings-remote-desktop",
+]
+mouse-simple = ["org.gnome.Settings-mouse"]
+navigation-arrow = ["org.gnome.Settings-location-access"]
+palette = ["org.gnome.Settings-color"]
+pencil-circle = ["org.gnome.Settings-wacom"]
+person-arms-spread = ["org.gnome.Settings-accessibility"]
+plug = ["org.gnome.Settings-power"]
+printer = ["org.gnome.Settings-printers"]
+pulse = ["org.gnome.Settings-device-diagnostics"]
+share-network = ["org.gnome.Settings-sharing"]
+shield-check = ["org.gnome.Settings-device-security"]
+speaker-3 = ["org.gnome.Settings-sound"]
+squares-four = ["org.gnome.Settings-applications"]
+trash = ["org.gnome.Settings-trash-file-history"]
+tree-structure = ["org.gnome.Settings-network-proxy"]
+users = ["org.gnome.Settings-users"]
+
+# The programs themselves, with the mark that is on their tile.
+[applications.programs]
+calculator = ["org.gnome.Calculator"]
+calendar-blank = ["org.gnome.Calendar"]
+camera = ["org.gnome.Snapshot"]
+clock = ["org.gnome.clocks"]
+cloud-sun = ["org.gnome.Weather"]
+compass = ["org.gnome.Epiphany"]
+file-text = ["org.gnome.Papers"]
+film-strip = ["org.gnome.Showtime"]
+folder = ["org.gnome.Nautilus"]
+hard-drive = ["org.gnome.DiskUtility"]
+image = ["org.gnome.Loupe"]
+key = ["org.gnome.seahorse.Application"]
+list-magnifying-glass = ["org.gnome.Logs"]
+map-trifold = ["org.gnome.Maps"]
+monitor-arrow-up = ["org.gnome.Connections"]
+music-notes = ["org.gnome.Music"]
+note-pencil = ["org.gnome.TextEditor"]
+package = ["org.gnome.FileRoller"]
+pulse = ["org.gnome.Resources", "org.gnome.SystemMonitor"]
+puzzle-piece = ["org.gnome.Extensions"]
+question = ["org.gnome.Yelp"]
+scan = ["org.gnome.SimpleScan"]
+sliders-horizontal = ["ca.desrt.dconf-editor", "com.saivert.pwvucontrol"]
+speaker-3 = ["org.pulseaudio.pavucontrol"]
+terminal-window = ["org.gnome.Console"]
+text-aa = ["org.gnome.Characters", "org.gnome.font-viewer"]
+users = ["org.gnome.Contacts"]
+
+# Names of Qt, KDE and GTK 3 programs that the standard does not have.
+[toolkits.dialogs]
+arrow-counter-clockwise = ["edit-reset", "gtk-revert-to-saved"]
+check = [
+  "dialog-apply",
+  "dialog-ok",
+  "dialog-ok-apply",
+  "dialog-yes",
+  "gtk-apply",
+  "gtk-ok",
+  "gtk-yes",
+]
+x = [
+  "dialog-cancel",
+  "dialog-close",
+  "dialog-no",
+  "document-close",
+  "gtk-cancel",
+  "gtk-close",
+  "gtk-no",
+  "tab-close",
+]
+
+[toolkits.actions]
+arrow-down = ["arrow-down"]
+arrow-up = ["arrow-up", "go-parent-folder"]
+arrow-square-out = ["link", "window-detach"]
+arrows-clockwise = ["folder-sync", "state-sync"]
+bell = ["notifications"]
+bookmark-simple = ["bookmark-add", "bookmarks", "bookmarks-organize"]
+bug = ["tools-report-bug"]
+caret-double-down = ["arrow-down-double"]
+caret-double-up = ["arrow-up-double"]
+copy = ["edit-duplicate", "window-duplicate"]
+export = ["document-export"]
+eye = ["view-preview", "view-visible"]
+eye-slash = ["view-hidden"]
+eyedropper = ["color-picker"]
+funnel-simple = ["view-filter"]
+gear-six = ["configure", "settings-configure"]
+hammer = ["run-build"]
+lightbulb = ["help-hint"]
+list = ["application-menu", "overflow-menu"]
+list-bullets = [
+  "format-list-unordered",
+  "view-list-details",
+  "view-list-text",
+  "view-media-playlist",
+]
+list-numbers = ["format-list-ordered"]
+moon = ["system-suspend"]
+moon-stars = ["system-hibernate", "system-suspend-hibernate"]
+palette = ["color-management"]
+pencil-simple = ["draw-freehand", "edit-rename", "gtk-edit"]
+plus = ["window-tab-new"]
+question = ["help-whatsthis"]
+squares-four = ["view-list-icons"]
+file-arrow-up = ["document-import"]
+tree-view = ["view-list-tree"]
+"x-circle.fill" = [
+  "edit-clear-history",
+  "edit-clear-locationbar-ltr",
+  "edit-clear-locationbar-rtl",
+]
+
+[toolkits.virtual-machines]
+circuitry = ["device_pci"]
+copy = ["vm_clone_wizard"]
+cpu = ["device_cpu"]
+info = ["icon_details"]
+memory = ["device_mem"]
+monitor = ["icon_console"]
+"monitor+plus" = ["vm_import_wizard", "vm_new", "vm_new_wizard"]
+"pause.fill" = ["state_paused"]
+"play.fill" = ["state_running"]
+plugs = ["device_serial"]
+power = ["state_shutoff"]
+trash = ["vm_delete_wizard"]
+usb = ["device_usb"]

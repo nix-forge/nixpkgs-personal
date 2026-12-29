@@ -21,7 +21,7 @@ install -Dm644 Sources/RecorderGIFCodec/vendor/cgif/LICENSE "$resources/cgif-LIC
 install -Dm644 LICENSE "$out/share/doc/@pname@/LICENSE"
 install -Dm644 TRADEMARKS.md "$out/share/doc/@pname@/TRADEMARKS.md"
 install -Dm644 @readme@ "$out/share/doc/@pname@/PACKAGING.md"
-install -Dm644 "$buildDir/AppIcon.icns" "$resources/AppIcon.icns"
+install -m644 @appIcons@/{AppIcon.icns,Assets.car} "$resources"
 install -Dm644 "$buildDir/MenuBarIcon.png" "$resources/MenuBarIcon.png"
 install -Dm644 "$buildDir/MenuBarIcon@2x.png" "$resources/MenuBarIcon@2x.png"
 install -Dm644 "$buildDir/BrandMark.png" "$resources/BrandMark.png"

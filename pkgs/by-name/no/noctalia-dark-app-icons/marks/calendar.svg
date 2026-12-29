@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="calendar-face" x2="0" y2="1">
+      <stop stop-color="#555963"/>
+      <stop offset="1" stop-color="#31343b"/>
+    </linearGradient>
+    <linearGradient id="calendar-header" x2="0" y2="1">
+      <stop stop-color="#fa7c74"/>
+      <stop offset="1" stop-color="#cb4949"/>
+    </linearGradient>
+  </defs>
+  <rect x="14" y="20" width="100" height="93" rx="17" fill="url(#calendar-face)" stroke="#777b85" stroke-width="2"/>
+  <path d="M31 20h66a17 17 0 0 1 17 17v10H14V37a17 17 0 0 1 17-17Z" fill="url(#calendar-header)"/>
+  <path d="M40 16v13m48-13v13" stroke="#f3cccc" stroke-width="6" stroke-linecap="round"/>
+  <g fill="#e4e7eb">
+    <rect x="29" y="57" width="12" height="8" rx="3"/>
+    <rect x="58" y="57" width="12" height="8" rx="3"/>
+    <rect x="87" y="57" width="12" height="8" rx="3"/>
+    <rect x="29" y="75" width="12" height="8" rx="3"/>
+    <rect x="87" y="75" width="12" height="8" rx="3"/>
+    <rect x="29" y="93" width="12" height="8" rx="3"/>
+    <rect x="58" y="93" width="12" height="8" rx="3"/>
+    <rect x="87" y="93" width="12" height="8" rx="3"/>
+  </g>
+  <circle cx="64" cy="79" r="7" fill="#fb8378"/>
+</svg>

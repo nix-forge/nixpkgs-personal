@@ -34,6 +34,21 @@ update.
 Native macOS checks compile the app and run the helper self-test; launching the
 GUI and verifying macOS permissions require a separate native smoke test.
 
+## App icon
+
+`AppIcon.icon` is the editable Icon Composer source. Its light and dark
+appearances use the same monitor glyph. macOS 26 and later select the appearance
+from `Assets.car`. The bundle also includes the `AppIcon.icns` fallback.
+
+The Nix build installs both Xcode outputs from `compiled-icons/`. After editing
+the artwork, regenerate them from this directory with Xcode 27.0:
+
+```sh
+xcrun actool --compile compiled-icons --platform macosx --target-device mac \
+  --minimum-deployment-target 14.0 --app-icon AppIcon --optimization space \
+  --output-partial-info-plist /tmp/personalmonitor-icon-info.plist AppIcon.icon
+```
+
 ## Compiler checks and optimization
 
 The application links the pinned Nixpkgs SQLite library. A read-only Clang

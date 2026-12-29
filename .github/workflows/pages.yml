@@ -5,7 +5,7 @@ on:
     paths:
       - ".github/workflows/pages.yml"
       - "docs/**"
-      - "flake/documentation.nix"
+      - "flake/dev/documentation.nix"
       - "site/**"
       - "flake.lock"
       - "flake.nix"

@@ -64,6 +64,11 @@ def _fetch_releases() -> object:
         _fail(f"failed to parse Bitwarden release data: {exc}")
 
 
+def _vendor_dmgs(version: str) -> tuple[str, str]:
+    legacy_name = f"Bitwarden-{version}-universal.dmg"
+    return f"bit-{legacy_name}", legacy_name
+
+
 def _extract_release(data: object) -> _Release:
     if not isinstance(data, list):
         _fail("Bitwarden releases response was not a list")
@@ -82,21 +87,21 @@ def _extract_release(data: object) -> _Release:
         if VERSION_PATTERN.fullmatch(version) is None:
             continue
 
-        expected_asset = f"Bitwarden-{version}-universal.dmg"
+        expected_assets = _vendor_dmgs(version)
         assets = release.get("assets")
         if not isinstance(assets, list):
             _fail(f"Bitwarden {tag} did not include an assets list")
 
         urls = []
         for asset in assets:
-            if not isinstance(asset, dict) or asset.get("name") != expected_asset:
+            if not isinstance(asset, dict) or asset.get("name") not in expected_assets:
                 continue
             url = asset.get("browser_download_url")
             if isinstance(url, str):
                 urls.append(url)
 
         if len(urls) != 1:
-            _fail(f"expected one {expected_asset!r} asset, found {len(urls)}")
+            _fail(f"expected one vendor DMG for {tag}, found {len(urls)}")
         return _Release(version=version, url=urls[0])
 
     _fail("no stable Bitwarden desktop release with a universal DMG was found")
@@ -106,11 +111,16 @@ def _validate_download_url(release: _Release) -> None:
     parsed = urlparse(release.url)
     if parsed.scheme != "https" or parsed.netloc != EXPECTED_DOWNLOAD_HOST:
         _fail(f"unexpected Bitwarden download origin: {release.url}")
-    expected_path = (
-        f"/bitwarden/clients/releases/download/desktop-v{release.version}/"
-        f"Bitwarden-{release.version}-universal.dmg"
+    release_path = f"/bitwarden/clients/releases/download/desktop-v{release.version}/"
+    expected_paths = tuple(
+        f"{release_path}{asset}" for asset in _vendor_dmgs(release.version)
     )
-    if parsed.path != expected_path or parsed.params or parsed.query or parsed.fragment:
+    if (
+        parsed.path not in expected_paths
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
         _fail(f"unexpected Bitwarden DMG URL: {release.url!r}")
 
 

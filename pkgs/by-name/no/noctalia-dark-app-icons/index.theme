@@ -1,7 +1,7 @@
 [Icon Theme]
 Name=Noctalia Apps Dark
-Comment=Dark ChatGPT, Zen and Visual Studio Code icons with Papirus-Dark fallback
-Inherits=Papirus-Dark,hicolor
+Comment=Dark application accents with Colloid and Papirus fallback
+Inherits=Colloid-Dark,Papirus-Dark,hicolor
 Directories=scalable/apps,scalable/status
 
 [scalable/apps]

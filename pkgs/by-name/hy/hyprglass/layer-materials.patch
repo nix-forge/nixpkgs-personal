@@ -1,0 +1,2040 @@
+diff --git a/Makefile b/Makefile
+index 0de90a751951..8bc3d1089e91 100644
+--- a/Makefile
++++ b/Makefile
+@@ -27,7 +27,7 @@ ifneq ($(shell $(CXX) --version 2>/dev/null | grep -c 'Free Software Foundation'
+ endif
+ 
+ TARGET = hyprglass.so
+-SOURCES = src/main.cpp src/LoadGuard.cpp src/GlassDecoration.cpp src/GlassPassElement.cpp src/GlassRenderer.cpp src/GlassLayerSurface.cpp src/GlassLayerPassElement.cpp src/GlassLayerCompositeElement.cpp src/BackgroundDamageObserver.cpp src/PluginConfig.cpp src/ShaderManager.cpp src/Diagnostics.cpp src/GlassSubsurfaceState.cpp src/GlassSubsurfacePassElement.cpp src/GlassSubsurfaceCompositeElement.cpp src/ItemHints.cpp src/MemfdLoad.cpp src/GlassSnapshotElement.cpp src/Frost.cpp src/Contour.cpp src/GeometryEvents.cpp src/SurfaceContrast.cpp src/ContrastMeter.cpp
++SOURCES = src/main.cpp src/LoadGuard.cpp src/GlassDecoration.cpp src/GlassPassElement.cpp src/GlassRenderer.cpp src/GlassLayerSurface.cpp src/GlassLayerPassElement.cpp src/GlassLayerCompositeElement.cpp src/BackgroundDamageObserver.cpp src/PluginConfig.cpp src/ShaderManager.cpp src/Diagnostics.cpp src/GlassSubsurfaceState.cpp src/GlassSubsurfacePassElement.cpp src/GlassSubsurfaceCompositeElement.cpp src/ItemHints.cpp src/MemfdLoad.cpp src/GlassSnapshotElement.cpp src/Frost.cpp src/Contour.cpp src/Material.cpp src/GeometryEvents.cpp src/SurfaceContrast.cpp src/ContrastMeter.cpp
+ OBJ = $(SOURCES:.cpp=.o)
+ HEADERS = $(wildcard src/*.hpp)
+ 
+diff --git a/README.md b/README.md
+index 1407a4ad19e2..cb7fb83c0344 100644
+--- a/README.md
++++ b/README.md
+@@ -476,13 +476,15 @@ hg.layer("debug-panel", { exclude = true })
+ | Field | Type | Description |
+ |---|---|---|
+ | `preset` | string | Preset override for this layer |
++| `material` | string | Name given to `hg.material()`: draws the glass from it instead of a preset, see [Materials](#materials) |
++| `mask` | float | Alpha of the black shapes the app paints for its material (`0.05`-`0.95`, default `0.3`) |
+ | `theme` | string | `"dark"` or `"light"`: the theme this layer uses, for its colors and `text_color`. `""` (default) = `default_theme`. Its popups follow it unless their own `popups` table sets one |
+ | `mask_threshold` | float | Per-layer override of `layers.mask_threshold` |
+ | `live_resample` | bool | Per-layer override of `layers.live_resample` |
+ | `mask_mode` | string | `"auto"`, `"region"`, `"alpha"` or `"contour"`. Per-layer override of `layers.mask_mode` |
+ | `mask_feather` | float | Per-layer override of `layers.mask_feather` |
+ | `shape` | table | Fixed glass shape: `{ inset = px or { top, right, bottom, left }, radius = px }`, both optional (`0`); `radius = -1` = pill |
+-| `popups` | table | `{ enabled, preset, theme, mask_mode, mask_threshold, mask_feather, shape }` for this layer's popups, see [Popups](#layer-surfaces) |
++| `popups` | table | `{ enabled, preset, material, mask, theme, mask_mode, mask_threshold, mask_feather, shape }` for this layer's popups, see [Popups](#layer-surfaces) |
+ | `exclude` | bool | Blacklist this namespace instead of whitelisting it |
+ 
+ To tune one layer while every other layer keeps glass, whitelist them all with `hg.layer("*")`. It takes no settings: those for every layer go in the `layers` table of `hg.config`. `exclude` still wins over `"*"`.
+@@ -493,6 +495,24 @@ hg.layer("waybar", { preset = "subtle" })
+ hg.layer("debug-panel", { exclude = true })
+ ```
+ 
++#### Materials
++
++For a shell you write yourself: it paints each glass shape in black at one fixed alpha, and a named material makes the glass. Tone, diffusion, lens, edge light, outline and shadow all come from the material; whatever is painted over the black stays as it is.
++
++```lua
++hg.config({ layers = { enabled = true } })
++hg.material("menu", {
++    slope = 0.64, lift = 36, knee = 86, ceiling = 108, saturation = 1.7,
++    near_px = 7, far_px = 22, far_mix = 0.5,
++    rim_top = 0.25, rim_bottom = 0.25, rim_side = 0.1,
++    outline_px = 0.5, outline_ends = 0.85, outline_sides = 0.85,
++    shadow_y_px = 4, shadow_blur_px = 17, shadow_alpha = 0.26,
++})
++hg.layer("my-panel", { material = "menu", mask = 0.3, popups = { material = "menu", mask = 0.3 } })
++```
++
++Every setting, and how to paint for it: [docs/materials.md](docs/materials.md).
++
+ #### Layer options
+ 
+ Options of the `layers` table in `hg.config`.
+diff --git a/docs/materials.md b/docs/materials.md
+new file mode 100644
+index 000000000000..440cdcfdca3a
+--- /dev/null
++++ b/docs/materials.md
+@@ -0,0 +1,50 @@
++# Materials
++
++Reference for `hg.material()`. A first example is in the [README](../README.md#materials).
++
++A preset styles whatever an app happens to draw. A material needs an app that paints for it, and in return gives the same glass on every surface: the edge is as strong over an empty panel as over a full one, and no fill has to be tuned against it.
++
++## Painting for a material
++
++- Paint every glass shape in black at one alpha, the `mask` of `hg.layer()`: `rgba(0, 0, 0, 0.3)` by default. The black is a key and never shows
++- Paint text, icons and fills over it as usual. They keep their exact colors, and the glass shows through a translucent one by the right amount
++- Several shapes in one surface each get their own edge and shadow
++- Leave transparent room around a shape for its outline and shadow: about `shadow_blur_px` plus `shadow_y_px`. The shadow is cut at the surface's edge
++- Paint no border, shadow or tint of your own, and nothing else translucent where there should be no glass: it would be taken for a shape
++- To fade a whole surface out, its opacity can go down with the black in it: glass, edge and shadow follow. Content darker than the black key shows more glass on the way, so fade that first or leave the fade to Hyprland
++
++## Settings
++
++Lengths are logical pixels, so they look the same at any monitor scale. A setting left out is off.
++
++| Setting | Range | Default | Description |
++|---|---|---|---|
++| `slope`, `lift` | `0`-`4`, `0`-`255` | `1`, `0` | Backdrop brightness `b` (0-255) becomes `slope * b + lift` |
++| `knee`, `ceiling` | `0`-`255` | `255` | Above `knee` the brightness bends to `ceiling` and never passes it |
++| `saturation` | `0`-`4` | `1` | Saturation of the backdrop, before the brightness change |
++| `near_px` | `0`-`128` | `0` | Sigma of the diffusion |
++| `far_px`, `far_mix` | `0`-`128`, `0`-`1` | `0` | Sigma of a second, wider diffusion, and its share |
++| `lens_shift_px` | `0`-`128` | `0` | The edge shows what lies this far inside |
++| `lens_band_px` | `0`-`64` | `0` | Width over which that shift drops to nothing |
++| `rim_px` | `0`-`16` | `1` | Width of the line of light inside the edge |
++| `rim_top`, `rim_bottom`, `rim_side` | `0`-`1` | `0` | Light added there, `1` = white. Corners go from one to the other |
++| `rim_inner` | `0`-`1` | `1` | Strength of the line's inner half against its outer half |
++| `glow`, `glow_px` | `0`-`1`, `0`-`64` | `0` | Light added at the top and bottom edges, and how far in it reaches |
++| `outline_px` | `0`-`8` | `0` | Width of the black line just outside the edge |
++| `outline_ends`, `outline_sides` | `0`-`1` | `0` | Its opacity at top and bottom, and at the sides |
++| `shadow_y_px`, `shadow_blur_px`, `shadow_alpha` | `0`-`128`, `0`-`128`, `0`-`1` | `0` | Shadow outside the shape, as in CSS `box-shadow` |
++
++`ceiling` is what keeps text readable: white text has a contrast of 5.2 on 108, 4.5 on 118, 3.4 on 140, whatever is behind the glass. Nothing is measured and nothing changes over time.
++
++On a shape thinner than the lens, `lens_band_px` stops at the middle and `lens_shift_px` at three quarters of the thickness.
++
++## With the other layer settings
++
++- `material` replaces the preset, `mask_mode`, `mask_threshold`, `mask_feather`, `shape` and `theme` of the layer or popup it is set on. Between a `material` and a `preset` set for the same namespace, the later call wins
++- A `material` in `popups` also turns the popups' glass on, whatever the layer itself uses
++- Material glass always follows what is behind it, at most `layers.live_resample_fps` times a second. While nothing changes there it costs nothing
++- X-ray and the adaptive options do not apply
++
++## Cost
++
++Two blur passes on a reduced copy of the backdrop when it changes, four with `far_px`, and one pass per redraw. When the app redraws a surface, its outline is searched for again around what changed. Each layer keeps its diffused backdrop, a few MB for a large panel.
+diff --git a/src/BackgroundDamageObserver.cpp b/src/BackgroundDamageObserver.cpp
+index 2e2a2d7b0a2b..3df911b0417c 100644
+--- a/src/BackgroundDamageObserver.cpp
++++ b/src/BackgroundDamageObserver.cpp
+@@ -63,6 +63,22 @@ namespace {
+         return nullptr;
+     }
+ 
++    // Drawn once the layer's glass is: nothing it shows can be behind it.
++    bool drawnAfterLayer(const SP<CWLSurfaceResource>& resource, const CGlassLayerSurface& glass) {
++        const auto root = ownerRootSurface(resource);
++        const auto view = root ? CWLSurface::fromResource(root) : nullptr;
++        if (!view || !view->view() || glass.target() != CGlassLayerSurface::ETarget::SURFACE)
++            return false;
++
++        // Hyprland draws the popups of every layer after the last layer
++        if (view->view()->type() == VIEW_TYPE_POPUP)
++            return true;
++
++        const auto layer = CLayerSurface::fromView(view->view());
++        const auto own   = glass.getLayerSurface();
++        return layer && own && layer->m_layer > own->m_layer;
++    }
++
+     // Window owning this surface's tree; null for layers and layer-owned popups.
+     PHLWINDOW ownerWindow(const PHLWINDOW& viewWindow, const SP<CWLSurfaceResource>& resource) {
+         if (viewWindow)
+@@ -178,7 +194,8 @@ namespace {
+ 
+         // cheap skip when nothing can want a live resample
+         const bool layersWantLive  = (config.layersLiveResample && **config.layersLiveResample) ||
+-            std::ranges::any_of(g_pGlobalState->layerNamespaceSettings, [](const auto& entry) { return entry.second.surface.liveResample.value_or(false); });
++            std::ranges::any_of(g_pGlobalState->layerNamespaceSettings, [](const auto& entry) { return entry.second.surface.liveResample.value_or(false); }) ||
++            !g_pGlobalState->materials.empty();
+         const bool windowsWantLive = config.windowsLiveResample && **config.windowsLiveResample;
+         if (!layersWantLive && !windowsWantLive)
+             return;
+@@ -250,20 +267,25 @@ namespace {
+                 // this, a commit strictly inside that margin (but outside the
+                 // region) would never overlap and the stale sample would never
+                 // be marked dirty.
+-                sampleBox.expand(GlassRenderer::SAMPLE_PADDING_PX / monScale);
++                sampleBox.expand(state->samplePadding(monitor) / monScale);
+             } else {
+                 const auto glassBox = state->globalBox();
+                 if (!glassBox)
+                     continue; // popup not drawn: nothing sampled
+                 sampleBox = *glassBox;
+-                sampleBox.expand(GlassRenderer::SAMPLE_PADDING_PX / monScale);
++                sampleBox.expand(state->samplePadding(monitor) / monScale);
+             }
+ 
+             if (!sampleBox.overlaps(damagedBox))
+                 continue;
+ 
+-            // what the glass draws on top is not its background
+-            if (state->ownsContentSurface(resource))
++            // what the glass draws on top is not its background, but may move a material's outline
++            if (state->ownsContentSurface(resource)) {
++                state->markMaterialContentChanged(damagedBox);
++                continue;
++            }
++
++            if (state->material() && drawnAfterLayer(resource, *state))
+                 continue;
+ 
+             state->markBackgroundDirty();
+diff --git a/src/GlassLayerPassElement.cpp b/src/GlassLayerPassElement.cpp
+index b609d52537b0..e0240a5b41d5 100644
+--- a/src/GlassLayerPassElement.cpp
++++ b/src/GlassLayerPassElement.cpp
+@@ -52,6 +52,13 @@ bool CGlassLayerPassElement::needsLiveBlur(Render::CRenderContext& ctx) {
+     if (!layerBox)
+         return false;
+ 
++    // a snapshot draws the glass over nothing
++    if (ctx.m_renderingSnapshot)
++        return false;
++
++    if (m_data.layerState->wantsOutlineRepaint())
++        return true;
++
+     // A contour field waiting to be built needs the hint too: the build wants
+     // every pixel of the layer redrawn, and nothing may occlude part of it.
+     if (m_data.layerState->needsContourBuild(ctx, monitor, *layerBox, m_data.alpha))
+diff --git a/src/GlassLayerSurface.cpp b/src/GlassLayerSurface.cpp
+index e04e3800c87d..8c9460b568b1 100644
+--- a/src/GlassLayerSurface.cpp
++++ b/src/GlassLayerSurface.cpp
+@@ -84,7 +84,12 @@ std::optional<CBox> CGlassLayerSurface::pixelBox(PHLMONITOR monitor) const {
+ }
+ 
+ std::optional<CBox> CGlassLayerSurface::paddedLogicalBox(PHLMONITOR monitor) const {
+-    return LayerGeometry::toPaddedLogicalBox(pixelBox(monitor), monitor, GlassRenderer::SAMPLE_PADDING_PX);
++    return LayerGeometry::toPaddedLogicalBox(pixelBox(monitor), monitor, samplePadding(monitor));
++}
++
++int CGlassLayerSurface::samplePadding(const PHLMONITOR& monitor) const {
++    const auto* source = material();
++    return source ? Material::CGlass::samplePadding(*source, monitor ? monitor->m_scale : 1.0f) : GlassRenderer::SAMPLE_PADDING_PX;
+ }
+ 
+ bool CGlassLayerSurface::ownsContentSurface(const SP<CWLSurfaceResource>& surface) const {
+@@ -129,7 +134,7 @@ bool CGlassLayerSurface::resolveXray() const {
+     // the snapshot, and live sampling already shows nothing but what is under it.
+     // Its popups are drawn after every window, like any other layer's.
+     const auto layerSurface = m_layerSurface.lock();
+-    if (!layerSurface || !xrayHasBackground())
++    if (!layerSurface || material() || !xrayHasBackground())
+         return false;
+     if (m_target == ETarget::SURFACE && layerSurface->m_layer <= ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)
+         return false;
+@@ -179,6 +184,25 @@ CGlassLayerSurface::SSettingsChain CGlassLayerSurface::settingsChain() const {
+     return chain;
+ }
+ 
++const Material::SMaterial* CGlassLayerSurface::material() const {
++    const auto& materials = g_pGlobalState->materials;
++    if (materials.empty())
++        return nullptr;
++
++    // the first level that names either decides which of the two draws the glass
++    const auto chain = settingsChain();
++    for (size_t i = 0; i < chain.count; i++) {
++        const auto& level = chain.levels[i];
++        if (level.material) {
++            if (const auto it = materials.find(*level.material); it != materials.end())
++                return &it->second;
++        }
++        if (level.preset)
++            return nullptr;
++    }
++    return nullptr;
++}
++
+ std::string CGlassLayerSurface::resolvePresetName() const {
+     try {
+         if (auto preset = settingsChain().first(&SSurfaceGlassSettings::preset))
+@@ -203,6 +227,9 @@ std::optional<SLayerShape> CGlassLayerSurface::resolveShape() const {
+ }
+ 
+ CGlassLayerSurface::EMaskSource CGlassLayerSurface::resolveMaskSource() const {
++    if (material())
++        return EMaskSource::MATERIAL;
++
+     const auto wlSurface   = contentRoot(); // root surface only
+     const bool hasEffect   = wlSurface && wlSurface->m_hasBackgroundEffect;
+     const bool regionEmpty = !wlSurface || wlSurface->m_blurRegion.empty();
+@@ -223,8 +250,8 @@ CGlassLayerSurface::EMaskSource CGlassLayerSurface::resolveMaskSource() const {
+ }
+ 
+ bool CGlassLayerSurface::liveResampleEnabled() const {
+-    // the layer's policy: a popup has no live_resample of its own
+-    return settingsChain().first(&SSurfaceGlassSettings::liveResample).value_or(false);
++    // the layer's policy: a popup has no live_resample of its own. A material always follows its backdrop.
++    return material() || settingsChain().first(&SSurfaceGlassSettings::liveResample).value_or(false);
+ }
+ 
+ PHLLS CGlassLayerSurface::getLayerSurface() const {
+@@ -333,7 +360,7 @@ void CGlassLayerSurface::damageSampleRegion() {
+     const auto monitor = layerSurface->m_monitor.lock();
+     const float scale = monitor ? monitor->m_scale : 1.0f;
+     auto& box = *glassBox;
+-    box.expand(GlassRenderer::SAMPLE_PADDING_PX / scale).noNegativeSize();
++    box.expand(samplePadding(monitor) / scale).noNegativeSize();
+     if (box.w > 0.0 && box.h > 0.0 &&
+         std::isfinite(box.x) && std::isfinite(box.y) && std::isfinite(box.w) && std::isfinite(box.h))
+         g_pHyprRenderer->damageBox(box);
+@@ -377,6 +404,25 @@ void CGlassLayerSurface::markContourContentChanged() {
+     }
+ }
+ 
++void CGlassLayerSurface::markMaterialContentChanged(const CBox& damagedBox) {
++    const auto layerSurface = m_layerSurface.lock();
++    const auto monitor      = layerSurface ? layerSurface->m_monitor.lock() : nullptr;
++    const auto box          = globalBox();
++    const auto* source      = material();
++    if (!monitor || !box || !source || !m_materialGlass)
++        return;
++
++    const CBox changed = damagedBox.intersection(*box).noNegativeSize();
++    if (changed.w <= 0.0 || changed.h <= 0.0)
++        return;
++
++    const double scale = monitor->m_scale;
++    const double left = std::floor((changed.x - box->x) * scale), top = std::floor((changed.y - box->y) * scale);
++    m_materialGlass->contentChanged(CBox{left, top, std::ceil((changed.x + changed.w - box->x) * scale) - left, std::ceil((changed.y + changed.h - box->y) * scale) - top});
++    // the lens, rim and shadow of an outline that moved show past the content that moved it
++    g_pHyprRenderer->damageBox(changed.copy().expand(Material::CGlass::contentReach(*source, scale) / scale));
++}
++
+ void CGlassLayerSurface::flushDeferredResample(std::chrono::steady_clock::time_point now) {
+     switch (m_contour.flushDeferred(now)) {
+         case Contour::CField::EInvalidation::Now:
+@@ -428,13 +474,79 @@ bool CGlassLayerSurface::wantsBackgroundResample(PHLMONITOR monitor, const CBox&
+     // a popup's move bumps no scene generation (see damageIfMoved())
+     const bool popupMoved = m_target == ETarget::POPUP && m_sampledPixelBox != layerBox;
+ 
++    if (const auto* source = material())
++        return !m_materialGlass || m_materialGlass->wantsSample(*source, layerBox, monitor->m_scale) ||
++               g_pGlobalState->getSceneGeneration(monitor) != m_lastSceneGeneration || isAnimating || m_backgroundDirty || forceLive;
++
+     return !m_hasCachedSample ||
+            g_pGlobalState->getSceneGeneration(monitor) != m_lastSceneGeneration ||
+            isAnimating || m_backgroundDirty || forceLive || regionBoxChanged || popupMoved ||
+            xray != m_cachedFromSnapshot;
+ }
+ 
++void CGlassLayerSurface::sampleMaterial(Render::CRenderContext& ctx, PHLMONITOR monitor, const Material::SMaterial& material, const SP<Render::IFramebuffer>& source,
++                                        const CBox& layerBox) {
++    auto& shared = g_pGlobalState->materialShared;
++    if (!shared.programs())
++        return; // no redirect: the surface is drawn as it is
++
++    if (!m_materialGlass)
++        m_materialGlass = std::make_unique<Material::CGlass>();
++
++    Diagnostics::CScopedStageTimer stageTimer(ctx, Diagnostics::EStage::LayerSample);
++    // a snapshot is drawn over nothing: it takes the glass last seen
++    if (ctx.m_renderingSnapshot || !contentMapped() || !wantsBackgroundResample(monitor, layerBox, false)) {
++        Diagnostics::recordLayerCacheHit(monitor->m_id);
++    } else if (!Material::CGlass::sampleCovered(material, layerBox, monitor->m_scale, source, ctx.m_data.damage)) {
++        // the frame holds nothing outside its damage: the backdrop has to wait for one that does
++        m_backgroundDirty = true;
++        damageSampleRegion();
++        Diagnostics::recordLayerDeferredResample(monitor->m_id);
++    } else {
++        Diagnostics::recordLayerCacheMiss(monitor->m_id);
++        m_materialGlass->sample(ctx, shared, source, material, layerBox, monitor->m_scale);
++        m_lastSceneGeneration = g_pGlobalState->getSceneGeneration(monitor);
++        m_backgroundDirty     = false;
++    }
++
++    // Without a backdrop yet, the surface stays out of the frame: its bare key would flash black.
++    // Not for long, in case the backdrop never comes.
++    constexpr int MAX_HELD_FRAMES = 3;
++    if (m_materialGlass->sampled())
++        m_heldFrames = 0;
++    else if (ctx.m_renderingSnapshot || ++m_heldFrames > MAX_HELD_FRAMES)
++        return;
++
++    redirectSurface(ctx, monitor, source, layerBox);
++}
++
++void CGlassLayerSurface::compositeMaterial(Render::CRenderContext& ctx, PHLMONITOR monitor, const Material::SMaterial& material, float alpha) {
++    const auto target   = ctx.m_data.currentFB;
++    const auto layerBox = pixelBox(monitor);
++    if (!target || !layerBox || !m_materialGlass || !m_materialGlass->sampled())
++        return;
++
++    Diagnostics::CScopedStageTimer stageTimer(ctx, Diagnostics::EStage::LayerComposite);
++    Diagnostics::recordLayerGlassDraw(monitor->m_id);
++
++    const float mask = settingsChain().first(&SSurfaceGlassSettings::mask).value_or(Material::DEFAULT_MASK);
++    m_materialGlass->composite(ctx, g_pGlobalState->materialShared, tempFramebuffer(monitor), target, material, mask, *layerBox, monitor->m_scale, alpha);
++
++    // part of a change was not redrawn this frame
++    if (m_materialGlass->wantsRepaint() && !ctx.m_renderingSnapshot)
++        damageSampleRegion();
++}
++
+ void CGlassLayerSurface::sampleAndRedirect(Render::CRenderContext& ctx, PHLMONITOR monitor, float alpha, bool xray) {
++    if (const auto* source = material()) {
++        const auto framebuffer = ctx.m_data.currentFB;
++        const auto layerBox    = pixelBox(monitor);
++        if (framebuffer && layerBox)
++            sampleMaterial(ctx, monitor, *source, framebuffer, *layerBox);
++        return;
++    }
++    m_materialGlass.reset();
++
+     auto& shaderManager = g_pGlobalState->shaderManager;
+     shaderManager.initializeIfNeeded();
+ 
+@@ -555,6 +667,10 @@ void CGlassLayerSurface::sampleAndRedirect(Render::CRenderContext& ctx, PHLMONIT
+             damageGain();
+     }
+ 
++    redirectSurface(ctx, monitor, source, *layerBox);
++}
++
++void CGlassLayerSurface::redirectSurface(Render::CRenderContext& ctx, PHLMONITOR monitor, const SP<Render::IFramebuffer>& source, const CBox& layerBox) {
+     // Redirect surface rendering to a temp FBO cleared to transparent.
+     // The original renderLayer (called between pre/post elements) will render
+     // the surface into this FBO. compositeAndRestore uses its alpha as a mask.
+@@ -585,7 +701,7 @@ void CGlassLayerSurface::sampleAndRedirect(Render::CRenderContext& ctx, PHLMONIT
+     // sampled — true regardless of mask mode, not the region-sized clear a
+     // literal reading of "region-aware" would suggest (that would under-clear
+     // real surface area outside the region that the composite quad does read).
+-    CBox clearBox = layerBox->intersection(CBox{0.0, 0.0, static_cast<double>(monitorWidth), static_cast<double>(monitorHeight)}).noNegativeSize().round();
++    CBox clearBox = layerBox.intersection(CBox{0.0, 0.0, static_cast<double>(monitorWidth), static_cast<double>(monitorHeight)}).noNegativeSize().round();
+ 
+     if (std::isfinite(clearBox.x) && std::isfinite(clearBox.y) && std::isfinite(clearBox.w) && std::isfinite(clearBox.h) &&
+         clearBox.w > 0.0 && clearBox.h > 0.0) {
+@@ -722,6 +838,12 @@ void CGlassLayerSurface::compositeAndRestore(Render::CRenderContext& ctx, PHLMON
+         return;
+     m_redirectedThisFrame = false;
+ 
++    if (maskSource == EMaskSource::MATERIAL) {
++        if (const auto* source = material())
++            compositeMaterial(ctx, monitor, *source, alpha);
++        return;
++    }
++
+     auto& shaderManager = g_pGlobalState->shaderManager;
+     if (!shaderManager.isInitialized() || !m_hasCachedSample)
+         return;
+@@ -819,6 +941,7 @@ void CGlassLayerSurface::compositeAndRestore(Render::CRenderContext& ctx, PHLMON
+             }
+             break;
+         }
++        case EMaskSource::MATERIAL: // returned above
+         case EMaskSource::NONE:
+             // hkRenderLayer takes the plain-renderLayer path for NONE; never reaches here.
+             break;
+diff --git a/src/GlassLayerSurface.hpp b/src/GlassLayerSurface.hpp
+index a8b40e0a8231..8991a72e5c9b 100644
+--- a/src/GlassLayerSurface.hpp
++++ b/src/GlassLayerSurface.hpp
+@@ -3,10 +3,12 @@
+ #include "ContrastMeter.hpp"
+ #include "Contour.hpp"
+ #include "GlassRenderer.hpp"
++#include "Material.hpp"
+ #include "PluginConfig.hpp"
+ 
+ #include <array>
+ #include <chrono>
++#include <memory>
+ #include <optional>
+ #include <hyprland/src/desktop/view/LayerSurface.hpp>
+ #include <hyprland/src/desktop/view/Popup.hpp>
+@@ -44,8 +46,9 @@ class CGlassLayerSurface {
+     [[nodiscard]] bool ownsContentSurface(const SP<CWLSurfaceResource>& surface) const;
+ 
+     // Where the glass mask for this layer comes from this frame. CONTOUR cuts like
+-    // ALPHA_THRESHOLD and also traces the outline for the edge (see Contour.hpp).
+-    enum class EMaskSource { ALPHA_THRESHOLD, PROTOCOL_REGION, CONTOUR, NONE };
++    // ALPHA_THRESHOLD and also traces the outline for the edge (see Contour.hpp). MATERIAL
++    // reads the surface's black key (see Material.hpp) and none of the preset settings.
++    enum class EMaskSource { ALPHA_THRESHOLD, PROTOCOL_REGION, CONTOUR, MATERIAL, NONE };
+ 
+     // Phase 1 (pre-surface): sample+blur background, redirect currentFB → temp FBO
+     void sampleAndRedirect(Render::CRenderContext& ctx, PHLMONITOR monitor, float alpha, bool xray);
+@@ -62,6 +65,9 @@ class CGlassLayerSurface {
+     // both must get the same answer, so neither keeps a copy of the conditions.
+     [[nodiscard]] bool wantsBackgroundResample(PHLMONITOR monitor, const CBox& layerBox, bool xray) const;
+ 
++    // The material this glass is drawn from, nullptr for a preset.
++    [[nodiscard]] const Material::SMaterial* material() const;
++
+     // Phase 2 (post-surface): restore currentFB, apply glass masked by temp FBO, blit surface
+     void compositeAndRestore(Render::CRenderContext& ctx, PHLMONITOR monitor, float alpha, EMaskSource maskSource);
+ 
+@@ -70,6 +76,13 @@ class CGlassLayerSurface {
+     // Content below committed damage in our sample region — resample next frame
+     void markBackgroundDirty();
+ 
++    // Material only: the surface committed new content in this global-logical box.
++    void markMaterialContentChanged(const CBox& damagedBox);
++    // Material only: the outline waits for a repaint, which nothing above may occlude.
++    [[nodiscard]] bool wantsOutlineRepaint() const { return m_materialGlass && m_materialGlass->wantsRepaint(); }
++    // Material only: glass is at hand for the snapshot Hyprland fades out once this closed.
++    [[nodiscard]] bool canGlassSnapshot() const { return m_materialGlass && m_materialGlass->sampled(); }
++
+     // Applies a mark markBackgroundDirty() owed under the rate limit once its
+     // deadline passed, or re-arms the shared timer for it.
+     void flushDeferredResample(std::chrono::steady_clock::time_point now);
+@@ -96,6 +109,8 @@ class CGlassLayerSurface {
+     [[nodiscard]] EMaskSource resolveMaskSource() const;
+ 
+     [[nodiscard]] PHLLS getLayerSurface() const;
++    // Framebuffer pixels around the glass box whose content its sample reads.
++    [[nodiscard]] int samplePadding(const PHLMONITOR& monitor) const;
+ 
+     // PROTOCOL_REGION only: the blur region's bounding box in the same
+     // monitor-pixel space as layerBox/regionRects (matches transformedBlurRegion()
+@@ -119,6 +134,14 @@ class CGlassLayerSurface {
+     ETarget      m_target = ETarget::SURFACE;
+     SP<Render::IFramebuffer> m_sampleFramebuffer;
+     SP<Render::IFramebuffer> m_surfaceTempFramebuffer;
++
++    std::unique_ptr<Material::CGlass> m_materialGlass;
++    int                               m_heldFrames = 0; // surface left out while its first backdrop is on the way
++    void sampleMaterial(Render::CRenderContext& ctx, PHLMONITOR monitor, const Material::SMaterial& material, const SP<Render::IFramebuffer>& source, const CBox& layerBox);
++    void compositeMaterial(Render::CRenderContext& ctx, PHLMONITOR monitor, const Material::SMaterial& material, float alpha);
++
++    // Sends what is drawn next to a cleared temp FBO, until compositeAndRestore().
++    void redirectSurface(Render::CRenderContext& ctx, PHLMONITOR monitor, const SP<Render::IFramebuffer>& source, const CBox& layerBox);
+     GlassRenderer::SSampleMap m_sampleMap;
+     bool         m_hasCachedSample = false;
+     bool         m_backgroundDirty = false;
+diff --git a/src/Globals.hpp b/src/Globals.hpp
+index 7bea61b66702..3b4fb4252e2f 100644
+--- a/src/Globals.hpp
++++ b/src/Globals.hpp
+@@ -3,6 +3,7 @@
+ #include "Contour.hpp"
+ #include "GlassLayerSurface.hpp"
+ #include "Hash.hpp"
++#include "Material.hpp"
+ #include "PluginConfig.hpp"
+ #include "ShaderManager.hpp"
+ 
+@@ -96,6 +97,13 @@ struct SGlobalState {
+     // hg.layer() settings per namespace, for the layer and for its popups
+     std::unordered_map<std::string, SLayerNamespaceSettings> layerNamespaceSettings;
+ 
++    // hg.material() materials by name, and what drawing them takes.
++    std::unordered_map<std::string, Material::SMaterial> materials;
++    Material::CShared                                    materialShared;
++    // Set while hkRenderLayer runs a material layer's own call: hkRenderPassAdd queues its
++    // surfaces unfaded, so that glass and content fade together in the composite.
++    PHLLS unfadedLayer;
++
+     // Contour (layers.mask_mode = "contour"): the render targets every layer's field build
+     // shares, and whether the GPU can do it at all. Once the GPU or the shaders turn out not
+     // to be up to it, every layer draws as with mask_mode = "alpha" until the plugin is reloaded.
+diff --git a/src/Material.cpp b/src/Material.cpp
+new file mode 100644
+index 000000000000..35ffdc94046b
+--- /dev/null
++++ b/src/Material.cpp
+@@ -0,0 +1,553 @@
++#include "Material.hpp"
++#include "Contour.hpp"
++#include "Diagnostics.hpp"
++#include "GlassRenderer.hpp"
++#include "Globals.hpp"
++#include "MaterialShaders.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <format>
++#include <unordered_map>
++#include <GLES3/gl32.h>
++#include <drm_fourcc.h>
++#include <hyprland/src/helpers/Color.hpp>
++#include <hyprland/src/render/OpenGL.hpp>
++
++namespace Material {
++
++namespace {
++
++// Half-float intermediates: a blur kept in eight bits shows its levels as contour lines.
++constexpr DRMFormat WORK_FORMAT     = DRM_FORMAT_ABGR16161616F;
++constexpr DRMFormat COVERAGE_FORMAT = DRM_FORMAT_ARGB8888;
++
++// Room around the surface box for the outline of a shape that fills it, and for the empty
++// pixels the edge search needs outside a shape.
++constexpr int AREA_MARGIN_PX = 3;
++// A layer whose changed part stays hidden must not keep asking for frames.
++constexpr int MAX_REPAINTS = 3;
++// Scratch slots: 0 and the last for the edge search, one per halving, then the blur's own.
++constexpr int    MAX_HALVINGS = 7;
++constexpr size_t SCRATCH_BLUR = 8, SCRATCH_WIDE_BLUR = 9, SCRATCH_WIDE = 10, SCRATCH_TILES = 1;
++
++constexpr std::array<float, 9> FULLSCREEN_PROJECTION = {
++    2.0f, 0.0f, 0.0f,
++    0.0f, 2.0f, 0.0f,
++   -1.0f,-1.0f, 1.0f,
++};
++
++GLuint framebufferId(const SP<Render::IFramebuffer>& framebuffer) {
++    return dynamic_cast<Render::GL::CGLFramebuffer*>(framebuffer.get())->getFBID();
++}
++
++CBox bounded(const CBox& box, const SP<Render::IFramebuffer>& framebuffer) {
++    return box.intersection(CBox{{}, framebuffer->m_size}).noNegativeSize();
++}
++
++bool ensure(SP<Render::IFramebuffer>& framebuffer, const char* name, int width, int height, DRMFormat format) {
++    if (!framebuffer)
++        framebuffer = g_pHyprRenderer->createFB(name);
++    framebuffer->alloc(width, height, format);
++    if (framebuffer->isAllocated() && framebuffer->getTexture())
++        return true;
++    framebuffer.reset();
++    return false;
++}
++
++// Halvings that leave a Gaussian two texels of sigma: few taps, and still nothing to see of them.
++int halvingsFor(float sigmaPx) {
++    return sigmaPx > 0.0f ? std::clamp(static_cast<int>(std::floor(std::log2(sigmaPx / 2.0f))), 0, MAX_HALVINGS - 1) : 0;
++}
++
++// Variance, in texels squared, that a Gaussian at this level still has to add: halving with a
++// tent and enlarging with a cubic B-spline (1/3 texel squared) blur on their own.
++float remainingSigma(float sigmaPx, int halvings, float enlargedBy) {
++    const float texels   = sigmaPx / static_cast<float>(1 << halvings);
++    const float variance = texels * texels - 0.25f * (1.0f - std::pow(0.25f, static_cast<float>(halvings))) - enlargedBy / 3.0f;
++    return std::sqrt(std::max(variance, 0.0f));
++}
++
++} // namespace
++
++// ── Programs ─────────────────────────────────────────────────────────────────
++
++struct SProgram {
++    SP<CShader>                                 shader = makeShared<CShader>();
++    std::unordered_map<std::string_view, GLint> locations;
++
++    // `name` is always a literal
++    GLint operator[](std::string_view name) {
++        const auto [entry, added] = locations.try_emplace(name, -1);
++        if (added)
++            entry->second = glGetUniformLocation(shader->program(), name.data());
++        return entry->second;
++    }
++};
++
++struct SPrograms {
++    SProgram halve, blur, coverage, tiles, seed, jump, field, composite;
++};
++
++CShared::CShared()  = default;
++CShared::~CShared() = default;
++
++SPrograms* CShared::programs() {
++    if (m_programs || m_failed)
++        return m_programs.get();
++
++    using namespace Shaders;
++    auto       programs = std::make_unique<SPrograms>();
++    const auto compile  = [](SProgram& program, const std::string& source) {
++        // dynamic: a program the driver rejects comes back false instead of aborting the compositor
++        return program.shader->createProgram(g_pHyprOpenGL->m_shaders->TEXVERTSRC, HEADER + source, true, true);
++    };
++    if (compile(programs->halve, HALVE) && compile(programs->blur, BICUBIC + BLUR) && compile(programs->coverage, MASK + COVERAGE) &&
++        compile(programs->tiles, TILES) && compile(programs->seed, RECORD + NEAR_EDGE + SEED) && compile(programs->jump, RECORD + NEAR_EDGE + JUMP) && compile(programs->field, RECORD + FIELD) &&
++        compile(programs->composite, MASK + BICUBIC + COMPOSITE) && Contour::gpuSupportsField()) {
++        m_programs = std::move(programs);
++        return m_programs.get();
++    }
++
++    m_failed = true;
++    HyprlandAPI::addNotification(PHANDLE, std::format("[{}] This GPU cannot draw layer materials, their layers have no glass", PLUGIN_NAME),
++                                 CHyprColor{1.0, 0.2, 0.2, 1.0}, 8000);
++    return nullptr;
++}
++
++SP<Render::IFramebuffer> CShared::scratch(size_t index, int width, int height) {
++    auto& framebuffer = m_scratch.at(index);
++    if (framebuffer) {
++        width  = std::max(width, static_cast<int>(framebuffer->m_size.x));
++        height = std::max(height, static_cast<int>(framebuffer->m_size.y));
++    }
++    ensure(framebuffer, "hyprglass-material-scratch", width, height, WORK_FORMAT);
++    return framebuffer;
++}
++
++void CShared::destroy() noexcept {
++    m_programs.reset();
++    m_failed = false;
++    for (auto& framebuffer : m_scratch)
++        framebuffer.reset();
++}
++
++// ── Passes ───────────────────────────────────────────────────────────────────
++
++namespace {
++
++// A pixel rectangle of a texture; reads never leave it.
++struct SImage {
++    SP<Render::IFramebuffer> framebuffer;
++    CBox                     rect;
++
++    void setBounds(GLint location) const {
++        glUniform4f(location, static_cast<float>(rect.x + 0.5), static_cast<float>(rect.y + 0.5), static_cast<float>(rect.x + rect.w - 0.5),
++                    static_cast<float>(rect.y + rect.h - 0.5));
++    }
++};
++
++// Hyprland's blending, scissor, framebuffer and viewport around passes that overwrite whole targets.
++class CPassScope {
++  public:
++    explicit CPassScope(const SP<Render::IFramebuffer>& caller) : m_caller(caller) {
++        g_pHyprOpenGL->setCapStatus(GL_SCISSOR_TEST, false);
++        glDisable(GL_SCISSOR_TEST);
++        g_pHyprOpenGL->setCapStatus(GL_STENCIL_TEST, false);
++        glDisable(GL_STENCIL_TEST);
++        g_pHyprRenderer->blend(false);
++    }
++    ~CPassScope() {
++        g_pHyprRenderer->blend(true);
++        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
++        g_pHyprOpenGL->bindFramebuffer(GL_FRAMEBUFFER, framebufferId(m_caller));
++        glBindVertexArray(0);
++        g_pHyprOpenGL->setViewport(0, 0, static_cast<int>(m_caller->m_size.x), static_cast<int>(m_caller->m_size.y));
++    }
++    CPassScope(const CPassScope&)            = delete;
++    CPassScope& operator=(const CPassScope&) = delete;
++
++    // Runs `program` over the pixels of `rect` in `target`, reading `source` on unit 0.
++    template <typename Setup>
++    static void draw(SProgram& program, const SP<Render::IFramebuffer>& target, const CBox& rect, const SP<Render::IFramebuffer>& source, Setup&& setup) {
++        auto shader = g_pHyprOpenGL->useShader(program.shader);
++        shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_FALSE, FULLSCREEN_PROJECTION);
++        glUniform1i(program["tex"], 0);
++        setup();
++        glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
++        g_pHyprOpenGL->bindFramebuffer(GL_FRAMEBUFFER, framebufferId(target));
++        g_pHyprOpenGL->setViewport(static_cast<int>(rect.x), static_cast<int>(rect.y), static_cast<int>(rect.w), static_cast<int>(rect.h));
++        bind(0, source);
++        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    }
++
++    static void bind(int unit, const SP<Render::IFramebuffer>& source) {
++        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0 + unit);
++        source->getTexture()->bind();
++        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
++    }
++
++  private:
++    SP<Render::IFramebuffer> m_caller;
++};
++
++// Halves `image` up to `count` times into the shared scratch; the result n halvings in is at [n].
++// `region` is the part of the first image to halve; its reads may leave the region, not the image.
++bool halve(CShared& shared, SPrograms& programs, std::array<SImage, MAX_HALVINGS + 1>& images, const CBox& region, int count) {
++    for (int level = 1; level <= count; level++) {
++        const auto& source = images[level - 1];
++        const CBox  part   = level == 1 ? region : source.rect;
++        const CBox  rect{0.0, 0.0, std::ceil(part.w / 2.0), std::ceil(part.h / 2.0)};
++        const auto  target = shared.scratch(static_cast<size_t>(level), static_cast<int>(rect.w), static_cast<int>(rect.h));
++        if (!target)
++            return false;
++        CPassScope::draw(programs.halve, target, rect, source.framebuffer, [&] {
++            glUniform2f(programs.halve["origin"], static_cast<float>(part.x), static_cast<float>(part.y));
++            source.setBounds(programs.halve["bounds"]);
++        });
++        images[level] = {target, rect};
++    }
++    return true;
++}
++
++struct SWide {
++    SImage image;
++    float  scale = 0.0f, mix = 0.0f;
++};
++
++// Blurs `part` of the source into `target`, whose pixel 0 is the part's corner.
++void blurAxis(SPrograms& programs, const SImage& source, const CBox& part, const SP<Render::IFramebuffer>& target, Vector2D axis, float sigma, const SWide& wide = {}) {
++    // Pairs of texels read at once between them, out to three sigma.
++    std::array<std::array<float, 2>, 8> taps{};
++    int                                 count = 1;
++    taps[0]                                   = {0.0f, 1.0f};
++    if (sigma > 0.05f) {
++        const auto weight = [sigma](float x) { return std::exp(-0.5f * x * x / (sigma * sigma)); };
++        float      total  = 1.0f;
++        for (float x = 1.0f; count < static_cast<int>(taps.size()) && x <= 3.0f * sigma + 1.0f; x += 2.0f, count++) {
++            const float near = weight(x), far = weight(x + 1.0f);
++            taps[count] = {x + far / (near + far + 1e-12f), near + far};
++            total += 2.0f * (near + far);
++        }
++        for (auto& tap : taps)
++            tap[1] /= total;
++    }
++
++    auto& program = programs.blur;
++    CPassScope::draw(program, target, CBox{{}, part.size()}, source.framebuffer, [&] {
++        glUniform2f(program["origin"], static_cast<float>(part.x), static_cast<float>(part.y));
++        source.setBounds(program["bounds"]);
++        glUniform2f(program["axis"], static_cast<float>(axis.x), static_cast<float>(axis.y));
++        glUniform1i(program["tapCount"], count);
++        glUniform2fv(program["taps"], count, taps[0].data());
++        glUniform1f(program["wideMix"], wide.mix);
++        glUniform1i(program["wideTex"], 1);
++        if (wide.mix > 0.0f) {
++            wide.image.setBounds(program["wideBounds"]);
++            glUniform1f(program["wideScale"], wide.scale);
++            CPassScope::bind(1, wide.image.framebuffer);
++        }
++    });
++}
++
++} // namespace
++
++// ── Backdrop ─────────────────────────────────────────────────────────────────
++
++int CGlass::samplePadding(const SMaterial& material, float scale) {
++    const float sigma = std::max(material.nearPx, material.farMix > 0.0f ? material.farPx : 0.0f) * scale;
++    // the last halving's texels at both ends besides the kernel
++    return static_cast<int>(std::ceil(3.0f * sigma)) + 2 * (2 << halvingsFor(sigma)) + AREA_MARGIN_PX;
++}
++
++CGlass::SSampleKey CGlass::sampleKey(const SMaterial& material, const CBox& box, float scale) {
++    return {.box = box, .scale = scale, .near = material.nearPx, .far = material.farPx, .farMix = material.farMix};
++}
++
++bool CGlass::wantsSample(const SMaterial& material, const CBox& box, float scale) const {
++    return !m_backdrop || m_sampleKey != sampleKey(material, box, scale);
++}
++
++bool CGlass::sampleCovered(const SMaterial& material, const CBox& box, float scale, const SP<Render::IFramebuffer>& source, const CRegion& damage) {
++    return GlassRenderer::damageCoversBox(box.copy().expand(samplePadding(material, scale)), source, damage);
++}
++
++void CGlass::sample(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& source, const SMaterial& material, const CBox& box, float scale) {
++    auto* programs = shared.programs();
++    if (!programs || !source->getTexture())
++        return;
++
++    const float nearSigma = material.nearPx * scale;
++    const bool  widened   = material.farMix > 0.0f && material.farPx > material.nearPx;
++    const float farSigma  = widened ? material.farPx * scale : 0.0f;
++    const int   nearLevel = halvingsFor(nearSigma);
++    const int   farLevel  = widened ? std::max(halvingsFor(farSigma), nearLevel) : nearLevel;
++
++    // Cut to the screen, never padded past it: reads beyond an edge repeat the edge, so glass
++    // beside it keeps the light of what is there. On a fixed grid, so moving glass does not shimmer.
++    const double grid    = 1 << farLevel;
++    const CBox   visible = bounded(box.copy().expand(samplePadding(material, scale) - (2 << farLevel)), source);
++    if (visible.w < 1.0 || visible.h < 1.0)
++        return;
++    const double left = std::floor(visible.x / grid) * grid, top = std::floor(visible.y / grid) * grid;
++    const CBox   region{left, top, std::ceil((visible.x + visible.w - left) / grid) * grid, std::ceil((visible.y + visible.h - top) / grid) * grid};
++
++    if (const auto monitor = ctx.m_data.pMonitor.lock()) {
++        Diagnostics::recordSampledPixels(monitor->m_id, region.w * region.h);
++        Diagnostics::recordBlurPasses(monitor->m_id, widened ? 4 : 2);
++    }
++
++    const CPassScope scope(source);
++
++    std::array<SImage, MAX_HALVINGS + 1> images;
++    images[0] = {source, CBox{{}, source->m_size}};
++    if (!halve(shared, *programs, images, region, farLevel))
++        return;
++    // At full size a blur reads the frame itself, starting at the region.
++    const auto part = [&](int level) { return level > 0 ? images[level].rect : region; };
++
++    SWide wide;
++    if (widened) {
++        const CBox  rect{{}, part(farLevel).size()};
++        const auto  across = shared.scratch(SCRATCH_WIDE_BLUR, static_cast<int>(rect.w), static_cast<int>(rect.h));
++        const auto  result = shared.scratch(SCRATCH_WIDE, static_cast<int>(rect.w), static_cast<int>(rect.h));
++        if (!across || !result)
++            return;
++        const float ratio = static_cast<float>(1 << nearLevel) / static_cast<float>(1 << farLevel);
++        const float sigma = remainingSigma(farSigma, farLevel, 1.0f + ratio * ratio);
++        blurAxis(*programs, images[farLevel], part(farLevel), across, {1.0, 0.0}, sigma);
++        blurAxis(*programs, {across, rect}, rect, result, {0.0, 1.0}, sigma);
++        wide = {.image = {result, rect}, .scale = ratio, .mix = material.farMix};
++    }
++
++    const CBox rect{{}, part(nearLevel).size()};
++    const auto across = shared.scratch(SCRATCH_BLUR, static_cast<int>(rect.w), static_cast<int>(rect.h));
++    if (!across || !ensure(m_backdrop, "hyprglass-material-backdrop", static_cast<int>(rect.w), static_cast<int>(rect.h), WORK_FORMAT))
++        return;
++    const float sigma = remainingSigma(nearSigma, nearLevel, 1.0f);
++    blurAxis(*programs, images[nearLevel], part(nearLevel), across, {1.0, 0.0}, sigma);
++    blurAxis(*programs, {across, rect}, rect, m_backdrop, {0.0, 1.0}, sigma, wide);
++
++    m_backdropRegion  = region;
++    m_backdropTexelPx = static_cast<float>(1 << nearLevel);
++    m_sampleKey       = sampleKey(material, box, scale);
++}
++
++// ── Outline ──────────────────────────────────────────────────────────────────
++
++int CGlass::contentReach(const SMaterial& material, float scale) {
++    const float edge   = std::max({material.lensBandPx, material.glowPx, material.rimPx, material.outlinePx});
++    const float shadow = material.shadowAlpha > 0.0f ? 1.5f * material.shadowBlurPx + material.shadowYPx : 0.0f;
++    return static_cast<int>(std::ceil(std::max(edge, shadow) * scale)) + 8;
++}
++
++void CGlass::contentChanged(const CBox& changed) {
++    m_changed.add(changed);
++    m_repaintsLeft = MAX_REPAINTS;
++}
++
++bool CGlass::wantsRepaint() const {
++    return m_repaintsLeft > 0 && !m_changed.empty();
++}
++
++bool CGlass::updateOutline(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& surface, const SP<Render::IFramebuffer>& target,
++                           const SMaterial& material, float mask, const CBox& box, const CBox& area, float scale) {
++    const CBox        local = area.copy().translate(-box.pos());
++    const SOutlineKey key{.area   = local,
++                          .scale  = scale,
++                          .mask   = mask,
++                          .band   = material.lensBandPx,
++                          .shift  = material.lensShiftPx,
++                          .glow   = material.glowPx,
++                          .shadow = material.shadowAlpha > 0.0f ? material.shadowBlurPx : -1.0f,
++                          .drop   = material.shadowYPx};
++    const int  width = static_cast<int>(area.w), height = static_cast<int>(area.h);
++    const bool started = !m_coverage || !m_field || m_outlineKey != key;
++    if (started) {
++        if (!ensure(m_coverage, "hyprglass-material-coverage", width, height, COVERAGE_FORMAT) || !ensure(m_field, "hyprglass-material-field", width, height, WORK_FORMAT))
++            return false;
++        m_outlineKey = key;
++        m_changed    = CRegion(local);
++        m_repaintsLeft = MAX_REPAINTS;
++    }
++
++    m_changed.intersect(local);
++    if (m_changed.empty())
++        return true;
++
++    // The surface was only drawn where this frame is damaged; the rest of its change waits.
++    CRegion ready = m_changed.copy().translate(area.pos() - local.pos()).intersect(ctx.m_data.damage);
++    if (ready.empty())
++        return !started;
++
++    auto* programs = shared.programs();
++    const auto first = shared.scratch(0, width, height), second = shared.scratch(SCRATCH_WIDE + 1, width, height);
++    if (!programs || !first || !second)
++        return false;
++
++    const CPassScope scope(target);
++    const CBox       whole{0.0, 0.0, area.w, area.h};
++    if (started) {
++        // what this frame did not draw counts as empty until it is
++        g_pHyprOpenGL->bindFramebuffer(GL_FRAMEBUFFER, framebufferId(m_coverage));
++        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
++        glClear(GL_COLOR_BUFFER_BIT);
++    }
++
++    ready.translate(-area.pos());
++    for (const auto& rect : ready.getRects()) {
++        auto& program = programs->coverage;
++        CPassScope::draw(program, m_coverage, CBox{Vector2D(rect.x1, rect.y1), Vector2D(rect.x2 - rect.x1, rect.y2 - rect.y1)}, surface, [&] {
++            glUniform1f(program["maskAlpha"], mask);
++            glUniform2i(program["origin"], static_cast<int>(area.x), static_cast<int>(area.y));
++            glUniform4i(program["surfaceBox"], static_cast<int>(-local.x), static_cast<int>(-local.y), static_cast<int>(box.w - local.x), static_cast<int>(box.h - local.y));
++        });
++    }
++
++    // Everything the changed outline reaches, and around it what the search reads.
++    const float edgeReach = std::max({material.lensBandPx, material.glowPx, material.rimPx, material.outlinePx}) * scale + 3.0f;
++    const auto  grown     = [&](double by) { return started ? whole : ready.getExtents().expand(by).intersection(whole).noNegativeSize(); };
++    const CBox  fieldRect = grown(edgeReach + 6.0);
++    const CBox  seedRect  = grown(2.0 * edgeReach + 8.0);
++    const auto  setWithin = [&](SProgram& program) {
++        // the scratch outside this rectangle belongs to another surface
++        glUniform4i(program["within"], static_cast<int>(seedRect.x), static_cast<int>(seedRect.y), static_cast<int>(seedRect.x + seedRect.w),
++                    static_cast<int>(seedRect.y + seedRect.h));
++    };
++
++    const int  tilePx = static_cast<int>(std::ceil(edgeReach)) + 3;
++    const CBox tileRect{0.0, 0.0, std::ceil(area.w / tilePx) + 1.0, std::ceil(area.h / tilePx) + 1.0};
++    const auto tiles = shared.scratch(SCRATCH_TILES, static_cast<int>(tileRect.w), static_cast<int>(tileRect.h));
++    if (!tiles)
++        return false;
++    CPassScope::draw(programs->tiles, tiles, tileRect, m_coverage, [&] {
++        glUniform2i(programs->tiles["size"], width, height);
++        glUniform1i(programs->tiles["tilePx"], tilePx);
++    });
++    const auto setTiles = [&](SProgram& program) {
++        glUniform1i(program["tileTex"], 1);
++        glUniform1f(program["tilesPerPixel"], 1.0f / static_cast<float>(tilePx));
++        CPassScope::bind(1, tiles);
++    };
++
++    CPassScope::draw(programs->seed, first, seedRect, m_coverage, [&] {
++        setTiles(programs->seed);
++        glUniform2i(programs->seed["size"], width, height);
++        glUniform1f(programs->seed["searchPx"], std::min(std::max(2.0f * material.lensBandPx, material.lensShiftPx / 0.75f) * scale + 4.0f, 250.0f));
++    });
++    auto from = first, to = second;
++    int  stride = 1;
++    while (static_cast<float>(2 * stride) <= edgeReach)
++        stride *= 2;
++    for (; stride > 0; stride /= 2) {
++        CPassScope::draw(programs->jump, to, seedRect, from, [&] {
++            glUniform1i(programs->jump["stride"], stride);
++            setWithin(programs->jump);
++            setTiles(programs->jump);
++        });
++        std::swap(from, to);
++    }
++    CPassScope::draw(programs->field, m_field, fieldRect, from, [&] {
++        auto& program = programs->field;
++        setWithin(program);
++        glUniform1i(program["coverageTex"], 1);
++        glUniform1f(program["reachPx"], edgeReach);
++        glUniform1f(program["bandPx"], material.lensBandPx * scale);
++        glUniform1f(program["shiftPx"], material.lensShiftPx * scale);
++        CPassScope::bind(1, m_coverage);
++    });
++
++    if (key.shadow >= 0.0f) {
++        const float sigma    = 0.5f * material.shadowBlurPx * scale;
++        const int   halvings = halvingsFor(sigma);
++        std::array<SImage, MAX_HALVINGS + 1> images;
++        images[0] = {m_coverage, whole};
++        if (!halve(shared, *programs, images, whole, halvings))
++            return false;
++        const auto& image  = images[halvings];
++        const auto  across = shared.scratch(SCRATCH_BLUR, static_cast<int>(image.rect.w), static_cast<int>(image.rect.h));
++        if (!across || !ensure(m_shadow, "hyprglass-material-shadow", static_cast<int>(image.rect.w), static_cast<int>(image.rect.h), WORK_FORMAT))
++            return false;
++        const float remaining = remainingSigma(sigma, halvings, 1.0f);
++        blurAxis(*programs, image, image.rect, across, {1.0, 0.0}, remaining);
++        m_shadowTexelPx = static_cast<float>(1 << halvings);
++        // The offset belongs here: past its edges the outline is empty, but the blurred result is not.
++        const CBox dropped = image.rect.copy().translate(Vector2D{0.0, -material.shadowYPx * scale / m_shadowTexelPx});
++        blurAxis(*programs, {across, image.rect}, dropped, m_shadow, {0.0, 1.0}, remaining);
++    } else
++        m_shadow.reset();
++
++    m_changed.subtract(ready.translate(local.pos()));
++    if (const auto monitor = ctx.m_data.pMonitor.lock())
++        Diagnostics::recordContourRebuild(monitor->m_id);
++    return true;
++}
++
++// ── Composite ────────────────────────────────────────────────────────────────
++
++void CGlass::composite(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& surface, const SP<Render::IFramebuffer>& target,
++                       const SMaterial& material, float mask, const CBox& box, float scale, float alpha) {
++    auto* programs = shared.programs();
++    if (!programs || !m_backdrop || !surface || !surface->getTexture())
++        return;
++
++    // see readMask() in MaterialShaders.hpp
++    mask = std::max(std::floor(mask * 255.0f), 1.0f) / 255.0f;
++
++    const CBox area = bounded(box.copy().expand(AREA_MARGIN_PX), target);
++    if (area.w < 1.0 || area.h < 1.0)
++        return;
++    if (!updateOutline(ctx, shared, surface, target, material, mask, box, area, scale))
++        return;
++
++    Mat3x3 matrix = g_pHyprRenderer->projectBoxToTarget(ctx, area);
++    matrix.transpose();
++
++    auto& program = programs->composite;
++    auto  shader  = g_pHyprOpenGL->useShader(program.shader);
++    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_FALSE, matrix.getMatrix());
++
++    CPassScope::bind(0, m_backdrop);
++    CPassScope::bind(1, surface);
++    CPassScope::bind(2, m_field);
++    CPassScope::bind(3, m_shadow ? m_shadow : m_backdrop);
++    glUniform1i(program["backdropTex"], 0);
++    glUniform1i(program["surfaceTex"], 1);
++    glUniform1i(program["fieldTex"], 2);
++    glUniform1i(program["shadowTex"], 3);
++
++    glUniform1f(program["maskAlpha"], mask);
++    glUniform2f(program["areaOrigin"], static_cast<float>(area.x), static_cast<float>(area.y));
++    glUniform2f(program["areaSize"], static_cast<float>(area.w), static_cast<float>(area.h));
++    glUniform4f(program["surfaceBox"], static_cast<float>(box.x - area.x), static_cast<float>(box.y - area.y), static_cast<float>(box.x + box.w - area.x),
++                static_cast<float>(box.y + box.h - area.y));
++    glUniform2f(program["backdropOrigin"], static_cast<float>(m_backdropRegion.x), static_cast<float>(m_backdropRegion.y));
++    glUniform1f(program["backdropScale"], 1.0f / m_backdropTexelPx);
++    SImage{m_backdrop, CBox{{}, m_backdrop->m_size}}.setBounds(program["backdropBounds"]);
++    glUniform1f(program["shadowScale"], 1.0f / m_shadowTexelPx);
++    SImage{m_shadow, CBox{{}, m_shadow ? m_shadow->m_size : Vector2D{1.0, 1.0}}}.setBounds(program["shadowBounds"]);
++
++    glUniform4f(program["tone"], material.slope, material.lift / 255.0f, material.knee / 255.0f, std::max(material.ceiling, material.knee) / 255.0f);
++    glUniform1f(program["saturation"], material.saturation);
++    glUniform4f(program["rim"], material.rimTop, material.rimBottom, material.rimSide, material.rimInner);
++    glUniform1f(program["rimPx"], material.rimPx * scale);
++    glUniform2f(program["glow"], material.glow, material.glowPx * scale);
++    glUniform3f(program["outline"], material.outlineEnds, material.outlineSides, material.outlinePx * scale);
++    glUniform1f(program["shadow"], m_shadow ? material.shadowAlpha : 0.0f);
++    glUniform1f(program["opacity"], std::clamp(alpha, 0.0f, 1.0f));
++
++    glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
++    const CBox damaged = ctx.m_data.damage.copy().intersect(area).getExtents();
++    const CBox drawn   = damaged.w > 0 && damaged.h > 0 ? damaged : area;
++    if (const auto monitor = ctx.m_data.pMonitor.lock())
++        Diagnostics::recordGlassPixels(monitor->m_id, drawn.w * drawn.h);
++    g_pHyprOpenGL->scissor(ctx, drawn, ctx.m_data.transformDamage);
++    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
++    g_pHyprOpenGL->scissor(ctx, nullptr);
++    glBindVertexArray(0);
++
++    if (m_repaintsLeft > 0)
++        m_repaintsLeft--;
++}
++
++} // namespace Material
+diff --git a/src/Material.hpp b/src/Material.hpp
+new file mode 100644
+index 000000000000..072f71121182
+--- /dev/null
++++ b/src/Material.hpp
+@@ -0,0 +1,165 @@
++#pragma once
++
++#include <hyprland/src/render/Framebuffer.hpp>
++#include <hyprland/src/render/Renderer.hpp>
++#include <hyprutils/math/Box.hpp>
++#include <hyprutils/math/Region.hpp>
++#include <array>
++#include <memory>
++#include <optional>
++#include <string_view>
++
++// Layer glass drawn from a named material (hg.material()) instead of a preset. The surface
++// paints its glass shapes in black at one fixed alpha, the mask; the material replaces that key
++// and everything painted over it stays on top, unchanged. See docs/materials.md.
++namespace Material {
++
++// Lengths in logical px, tone levels 0..255, strengths and shares 0..1.
++struct SMaterial {
++    // backdrop luma b becomes slope * b + lift, and bends towards the ceiling above the knee
++    float slope      = 1.0f;
++    float lift       = 0.0f;
++    float knee       = 255.0f;
++    float ceiling    = 255.0f;
++    float saturation = 1.0f;
++    // diffusion: far_mix of a wide Gaussian over a narrow one
++    float nearPx = 0.0f;
++    float farPx  = 0.0f;
++    float farMix = 0.0f;
++    // the edge shows what lies lens_shift_px further in, back to straight after lens_band_px
++    float lensBandPx  = 0.0f;
++    float lensShiftPx = 0.0f;
++    // line of light added inside the edge, by the direction it faces; its inner half times rim_inner
++    float rimPx     = 1.0f;
++    float rimTop    = 0.0f;
++    float rimBottom = 0.0f;
++    float rimSide   = 0.0f;
++    float rimInner  = 1.0f;
++    // light that fades inward from the top and bottom edges
++    float glow   = 0.0f;
++    float glowPx = 0.0f;
++    // black line outside the edge
++    float outlinePx    = 0.0f;
++    float outlineEnds  = 0.0f;
++    float outlineSides = 0.0f;
++    // as a CSS box-shadow: blur is two sigma
++    float shadowYPx    = 0.0f;
++    float shadowBlurPx = 0.0f;
++    float shadowAlpha  = 0.0f;
++};
++
++inline constexpr float DEFAULT_MASK = 0.3f;
++
++struct SField {
++    std::string_view   key;
++    float SMaterial::* value;
++    float              max;
++};
++
++// Every key hg.material() takes, all of them 0 or more.
++inline constexpr std::array<SField, 23> FIELDS = {{
++    {"slope", &SMaterial::slope, 4.0f},
++    {"lift", &SMaterial::lift, 255.0f},
++    {"knee", &SMaterial::knee, 255.0f},
++    {"ceiling", &SMaterial::ceiling, 255.0f},
++    {"saturation", &SMaterial::saturation, 4.0f},
++    {"near_px", &SMaterial::nearPx, 128.0f},
++    {"far_px", &SMaterial::farPx, 128.0f},
++    {"far_mix", &SMaterial::farMix, 1.0f},
++    {"lens_band_px", &SMaterial::lensBandPx, 64.0f},
++    {"lens_shift_px", &SMaterial::lensShiftPx, 128.0f},
++    {"rim_px", &SMaterial::rimPx, 16.0f},
++    {"rim_top", &SMaterial::rimTop, 1.0f},
++    {"rim_bottom", &SMaterial::rimBottom, 1.0f},
++    {"rim_side", &SMaterial::rimSide, 1.0f},
++    {"rim_inner", &SMaterial::rimInner, 1.0f},
++    {"glow", &SMaterial::glow, 1.0f},
++    {"glow_px", &SMaterial::glowPx, 64.0f},
++    {"outline_px", &SMaterial::outlinePx, 8.0f},
++    {"outline_ends", &SMaterial::outlineEnds, 1.0f},
++    {"outline_sides", &SMaterial::outlineSides, 1.0f},
++    {"shadow_y_px", &SMaterial::shadowYPx, 128.0f},
++    {"shadow_blur_px", &SMaterial::shadowBlurPx, 128.0f},
++    {"shadow_alpha", &SMaterial::shadowAlpha, 1.0f},
++}};
++
++struct SPrograms;
++
++// What every material layer shares: the programs, compiled on first use, and the half-float
++// intermediates of the blurs and the edge search, which hold nothing between two calls.
++class CShared {
++  public:
++    CShared();
++    ~CShared();
++
++    // Null once they failed to compile: reported once, not retried before the plugin is reloaded.
++    [[nodiscard]] SPrograms* programs();
++    // At least width x height, never shrinking. Null when it cannot be allocated.
++    [[nodiscard]] SP<Render::IFramebuffer> scratch(size_t index, int width, int height);
++    void                                   destroy() noexcept;
++
++  private:
++    std::unique_ptr<SPrograms>                m_programs;
++    bool                                      m_failed = false;
++    std::array<SP<Render::IFramebuffer>, 12>  m_scratch;
++};
++
++// The glass of one layer surface or popup. Every box is in framebuffer pixels.
++class CGlass {
++  public:
++    // How far outside the box the diffusion reads.
++    [[nodiscard]] static int samplePadding(const SMaterial& material, float scale);
++
++    [[nodiscard]] bool sampled() const { return static_cast<bool>(m_backdrop); }
++    // The backdrop at hand was diffused for another box, scale or material.
++    [[nodiscard]] bool wantsSample(const SMaterial& material, const CBox& box, float scale) const;
++    // `damage` redraws all the backdrop a sample reads.
++    [[nodiscard]] static bool sampleCovered(const SMaterial& material, const CBox& box, float scale, const SP<Render::IFramebuffer>& source, const CRegion& damage);
++    // Diffuses `source` around the box. The caller's framebuffer is bound again afterwards.
++    void sample(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& source, const SMaterial& material, const CBox& box, float scale);
++
++    // The surface painted `changed` (relative to its box) anew: the outline there may have moved.
++    void contentChanged(const CBox& changed);
++    // A repaint of the box is due before the outline is up to date.
++    [[nodiscard]] bool wantsRepaint() const;
++    // How far outside changed content the material can look different.
++    [[nodiscard]] static int contentReach(const SMaterial& material, float scale);
++
++    // Draws the material and `surface` over it into `target`, faded by `alpha`.
++    void composite(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& surface, const SP<Render::IFramebuffer>& target,
++                   const SMaterial& material, float mask, const CBox& box, float scale, float alpha);
++
++  private:
++    struct SSampleKey {
++        CBox  box;
++        float scale = 0.0f, near = 0.0f, far = 0.0f, farMix = 0.0f;
++        bool  operator==(const SSampleKey&) const = default;
++    };
++    struct SOutlineKey {
++        CBox  area; // relative to the box
++        float scale = 0.0f, mask = 0.0f, band = 0.0f, shift = 0.0f, glow = 0.0f, shadow = 0.0f, drop = 0.0f;
++        bool  operator==(const SOutlineKey&) const = default;
++    };
++    [[nodiscard]] static SSampleKey sampleKey(const SMaterial& material, const CBox& box, float scale);
++
++    // Brings coverage, field and shadow up to date with what this frame repainted.
++    [[nodiscard]] bool updateOutline(Render::CRenderContext& ctx, CShared& shared, const SP<Render::IFramebuffer>& surface, const SP<Render::IFramebuffer>& target,
++                                     const SMaterial& material, float mask, const CBox& box, const CBox& area, float scale);
++
++    SP<Render::IFramebuffer> m_backdrop;
++    CBox                     m_backdropRegion;
++    float                    m_backdropTexelPx = 1.0f;
++    SSampleKey               m_sampleKey;
++
++    // Coverage and glass weight of the drawn area, kept so a small change needs a small repaint.
++    SP<Render::IFramebuffer> m_coverage;
++    // Signed distance to the outline, its normal scaled by the edge's strength, lens displacement.
++    SP<Render::IFramebuffer> m_field;
++    SP<Render::IFramebuffer> m_shadow;
++    float                    m_shadowTexelPx = 1.0f;
++    SOutlineKey              m_outlineKey;
++    CRegion                  m_changed; // relative to the box
++    int                      m_repaintsLeft = 0;
++};
++
++} // namespace Material
+diff --git a/src/MaterialShaders.hpp b/src/MaterialShaders.hpp
+new file mode 100644
+index 000000000000..6343a5570c13
+--- /dev/null
++++ b/src/MaterialShaders.hpp
+@@ -0,0 +1,413 @@
++#pragma once
++
++#include <string>
++
++// Programs of the material path (see Material.hpp). All but the last run over framebuffer
++// pixels with gl_FragCoord, so a viewport is all it takes to update part of a target.
++namespace Material::Shaders {
++
++inline const std::string HEADER = R"glsl(#version 300 es
++precision highp float;
++precision highp int;
++in vec2 v_texcoord;
++layout(location = 0) out vec4 fragColor;
++)glsl";
++
++// The mask algebra: coverage of the glass shape, and how much glass shows through what was
++// painted over the key. `maskAlpha` is the key rounded down to eight bits, and content starts
++// one step above it, so a key pixel is all glass whichever way the client rounded. White painted
++// at any opacity gives the same weight by either term; the second one also holds while the client
++// fades its whole tree, mask included.
++inline const std::string MASK = R"glsl(
++uniform float maskAlpha;
++
++vec2 readMask(vec4 surface) {
++    float keyTop  = maskAlpha + 1.0 / 255.0;
++    float shape   = min(surface.a / maskAlpha, 1.0);
++    float content = clamp((surface.a - keyTop) / (1.0 - keyTop), 0.0, 1.0);
++    float ink     = max(max(surface.r, surface.g), surface.b);
++    return vec2(shape, min(shape * (1.0 - content), max(surface.a - ink, 0.0) / maskAlpha));
++}
++)glsl";
++
++// Cubic B-spline through four bilinear reads: a blurred image enlarged with it shows no steps.
++inline const std::string BICUBIC = R"glsl(
++vec4 bicubic(sampler2D image, vec2 texel, vec4 bounds) {
++    vec2 size = vec2(textureSize(image, 0));
++    vec2 base = floor(texel - 0.5) + 0.5;
++    vec2 f    = texel - base;
++    vec2 g    = 1.0 - f;
++    vec2 w0   = g * g * g / 6.0;
++    vec2 w1   = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
++    vec2 w3   = f * f * f / 6.0;
++    vec2 w2   = 1.0 - w0 - w1 - w3;
++    vec2 low  = w0 + w1;
++    vec2 a    = clamp(base - 1.0 + w1 / low, bounds.xy, bounds.zw) / size;
++    vec2 b    = clamp(base + 1.0 + w3 / (1.0 - low), bounds.xy, bounds.zw) / size;
++    return mix(mix(texture(image, b), texture(image, vec2(a.x, b.y)), low.x),
++               mix(texture(image, vec2(b.x, a.y)), texture(image, a), low.x), low.y);
++}
++)glsl";
++
++// Halves an image with a [1 3 3 1] tent.
++inline const std::string HALVE = R"glsl(
++uniform sampler2D tex;
++uniform vec2 origin; // source pixel the target starts at
++uniform vec4 bounds; // centres of the outermost source pixels
++
++vec4 at(vec2 p) {
++    return texture(tex, clamp(p, bounds.xy, bounds.zw) / vec2(textureSize(tex, 0)));
++}
++
++void main() {
++    vec2 p = origin + 2.0 * gl_FragCoord.xy;
++    fragColor = 0.25 * (at(p + vec2(-0.75, -0.75)) + at(p + vec2(0.75, -0.75)) + at(p + vec2(-0.75, 0.75)) + at(p + vec2(0.75, 0.75)));
++}
++)glsl";
++
++// One axis of a Gaussian, reading two texels per tap; the second axis can mix in a wider blur.
++inline const std::string BLUR = R"glsl(
++uniform sampler2D tex;
++uniform vec2 origin;
++uniform vec4 bounds;
++uniform vec2 axis;
++uniform int tapCount;
++uniform vec2 taps[8]; // offset, weight
++uniform sampler2D wideTex;
++uniform vec4 wideBounds;
++uniform float wideScale; // wide texels per texel
++uniform float wideMix;
++
++vec4 at(vec2 p) {
++    return texture(tex, clamp(p, bounds.xy, bounds.zw) / vec2(textureSize(tex, 0)));
++}
++
++void main() {
++    vec2 p = origin + gl_FragCoord.xy;
++    vec4 sum = at(p) * taps[0].y;
++    for (int i = 1; i < tapCount; i++)
++        sum += (at(p + axis * taps[i].x) + at(p - axis * taps[i].x)) * taps[i].y;
++    if (wideMix > 0.0)
++        sum = mix(sum, bicubic(wideTex, gl_FragCoord.xy * wideScale, wideBounds), wideMix);
++    fragColor = sum;
++}
++)glsl";
++
++inline const std::string COVERAGE = R"glsl(
++uniform sampler2D tex;
++uniform ivec2 origin; // framebuffer pixel the target starts at
++uniform ivec4 surfaceBox; // in target pixels: outside it the texture holds other surfaces
++
++void main() {
++    ivec2 p = ivec2(gl_FragCoord.xy);
++    bool inside = all(greaterThanEqual(p, surfaceBox.xy)) && all(lessThan(p, surfaceBox.zw));
++    fragColor = vec4(inside ? readMask(texelFetch(tex, p + origin, 0)) : vec2(0.0), 0.0, 1.0);
++}
++)glsl";
++
++// Marks the tiles with a change of coverage within half a tile of them. Read linearly, a mark
++// holds for another half: the edge search skips whatever is a tile or more from any outline.
++inline const std::string TILES = R"glsl(
++uniform sampler2D tex;
++uniform ivec2 size;
++uniform int tilePx;
++
++void main() {
++    ivec2 start = ivec2(gl_FragCoord.xy) * tilePx;
++    vec2 least = vec2(1.0), most = vec2(0.0);
++    for (int y = -tilePx / 2; y <= tilePx + tilePx / 2; y += 2)
++        for (int x = -tilePx / 2; x <= tilePx + tilePx / 2; x += 2) {
++            // four pixels at once
++            vec2 here = texture(tex, vec2(clamp(start + ivec2(x, y) + 1, ivec2(1), size - 1)) / vec2(textureSize(tex, 0))).rg;
++            least = min(least, here);
++            most  = max(most, here);
++        }
++    fragColor = vec4(any(greaterThan(most - least, vec2(0.01))) ? 1.0 : 0.0);
++}
++)glsl";
++
++inline const std::string NEAR_EDGE = R"glsl(
++uniform sampler2D tileTex;
++uniform float tilesPerPixel;
++
++bool nearEdge() {
++    return texture(tileTex, gl_FragCoord.xy * tilesPerPixel / vec2(textureSize(tileTex, 0))).r > 0.0;
++}
++)glsl";
++
++// Edge records: vector to the nearest outline point, direction of its outward normal, and the
++// thickness of the shape behind it packed with the strength of the edge.
++inline const std::string RECORD = R"glsl(
++const vec4 NO_EDGE = vec4(9999.0, 9999.0, 0.0, 0.0);
++const float THICKNESS_STEP = 4.0;
++
++float packEdge(float thickness, float strength) {
++    return floor(min(thickness, 252.0) / THICKNESS_STEP) + 0.9 * strength;
++}
++
++vec2 unpackEdge(float value) {
++    return vec2(floor(value) * THICKNESS_STEP, fract(value) / 0.9);
++}
++)glsl";
++
++// Finds the pixels the outline crosses, where coverage passes half of what it is beside them,
++// so the outline stands still while the client fades. The client's own antialiasing puts the
++// outline between pixels.
++inline const std::string SEED = R"glsl(
++uniform sampler2D tex;
++uniform ivec2 size;
++uniform float searchPx; // thickness past this makes no difference
++
++// A shape cut by the screen edge goes on past it; the area has an empty margin on any other side.
++vec2 at(ivec2 p) {
++    return texelFetch(tex, clamp(p, ivec2(0), size - 1), 0).rg;
++}
++
++void main() {
++    if (!nearEdge()) {
++        fragColor = NO_EDGE;
++        return;
++    }
++    ivec2 p = ivec2(gl_FragCoord.xy);
++    float here = at(p).r;
++    float most = here, least = here;
++    float beside = min(min(at(p + ivec2(1, 0)).r, at(p - ivec2(1, 0)).r), min(at(p + ivec2(0, 1)).r, at(p - ivec2(0, 1)).r));
++    for (int y = -1; y <= 1; y++)
++        for (int x = -1; x <= 1; x++) {
++            float near = at(p + ivec2(x, y)).r;
++            most = max(most, near);
++            least = min(least, near);
++        }
++
++    float share = here / max(most, 0.001);
++    // An outline drops to nothing. Content on the key drops to the key, once a fade shows it.
++    bool partial = share > 0.02 && share < 0.98 && least < 0.15 * most;
++    bool hard    = share >= 0.98 && beside <= 0.02 * most;
++    if (most < 0.012 || !(partial || hard)) {
++        fragColor = NO_EDGE;
++        return;
++    }
++
++    // wide enough to read the direction of the edge to a fraction of a degree
++    vec2 slope = vec2(0.0);
++    for (int y = -4; y <= 4; y++)
++        for (int x = -4; x <= 4; x++) {
++            vec2 o = vec2(x, y);
++            slope += o * exp(-dot(o, o) / 9.0) * min(at(p + ivec2(x, y)).r / most, 1.0);
++        }
++    if (dot(slope, slope) < 1e-4) {
++        fragColor = NO_EDGE;
++        return;
++    }
++    vec2 outward = -normalize(slope);
++
++    float thickness = 0.0;
++    for (float depth = 2.0; depth <= searchPx; depth += 4.0) {
++        if (at(ivec2(gl_FragCoord.xy - outward * depth)).r < 0.5 * most)
++            break;
++        thickness = depth + 2.0;
++    }
++
++    // Opaque content that reaches past the glass has an outline but no glass edge.
++    float glass = 0.0;
++    for (float depth = 2.0; depth <= 4.0; depth += 1.0)
++        glass = max(glass, at(ivec2(gl_FragCoord.xy - outward * depth)).g);
++    float strength = clamp(glass / (0.05 * most), 0.0, 1.0) * most;
++
++    fragColor = vec4(outward * (share - 0.5), atan(outward.y, outward.x), packEdge(thickness, strength));
++}
++)glsl";
++
++// One jump flooding step.
++inline const std::string JUMP = R"glsl(
++uniform sampler2D tex;
++uniform ivec4 within;
++uniform int stride;
++
++void main() {
++    if (!nearEdge()) {
++        fragColor = NO_EDGE;
++        return;
++    }
++    ivec2 p = ivec2(gl_FragCoord.xy);
++    vec4 best = texelFetch(tex, p, 0);
++    float bestSquare = dot(best.xy, best.xy);
++    for (int y = -1; y <= 1; y++)
++        for (int x = -1; x <= 1; x++) {
++            ivec2 o = ivec2(x, y) * stride;
++            ivec2 q = p + o;
++            if ((x == 0 && y == 0) || any(lessThan(q, within.xy)) || any(greaterThanEqual(q, within.zw)))
++                continue;
++            vec4 other = texelFetch(tex, q, 0);
++            other.xy += vec2(o);
++            float square = dot(other.xy, other.xy);
++            if (square < bestSquare) {
++                best = other;
++                bestSquare = square;
++            }
++        }
++    fragColor = best;
++}
++)glsl";
++
++inline const std::string FIELD = R"glsl(
++uniform sampler2D tex;
++uniform sampler2D coverageTex;
++uniform ivec4 within;
++uniform float reachPx;
++uniform float bandPx;
++uniform float shiftPx;
++
++void main() {
++    ivec2 p = ivec2(gl_FragCoord.xy);
++    vec4 record = texelFetch(tex, p, 0);
++    float inside = texelFetch(coverageTex, p, 0).r > 0.01 ? -1.0 : 1.0;
++    if (dot(record.xy, record.xy) > reachPx * reachPx) {
++        fragColor = vec4(inside * 999.0, 0.0, 0.0, 0.0);
++        return;
++    }
++
++    // Distance to the edge's line, which stays exact between two seeds of a straight edge.
++    vec2 outward = vec2(cos(record.z), sin(record.z));
++    float across = -dot(record.xy, outward);
++    float along  = max(abs(dot(record.xy, vec2(-outward.y, outward.x))) - 0.75, 0.0);
++    float side   = abs(across) > 1.0 || along > 0.0 ? inside : sign(across);
++    float edge   = side * length(vec2(across, along));
++
++    vec2 normal = vec2(0.0);
++    vec2 shape  = vec2(0.0);
++    float count = 0.0;
++    for (int y = -2; y <= 2; y++)
++        for (int x = -2; x <= 2; x++) {
++            vec4 near = texelFetch(tex, clamp(p + ivec2(x, y), within.xy, within.zw - 1), 0);
++            if (near.x > 9000.0)
++                continue;
++            normal += vec2(cos(near.z), sin(near.z));
++            shape  += unpackEdge(near.w);
++            count  += 1.0;
++        }
++    shape /= max(count, 1.0);
++    normal = dot(normal, normal) > 0.01 ? normalize(normal) : outward;
++
++    // A shape thinner than the lens bends from both sides to its middle and never shows
++    // what lies past its other edge.
++    float band  = min(bandPx, 0.5 * shape.x);
++    float shift = min(shiftPx, 0.75 * shape.x);
++    float bend  = band > 0.0 ? shift * pow(clamp(1.0 + edge / band, 0.0, 1.0), 2.2) : 0.0;
++    fragColor = vec4(edge, normal * shape.y, bend);
++}
++)glsl";
++
++inline const std::string COMPOSITE = R"glsl(
++uniform sampler2D surfaceTex;
++uniform sampler2D fieldTex;
++uniform sampler2D backdropTex;
++uniform sampler2D shadowTex;
++uniform vec2 areaOrigin; // framebuffer pixel of the quad's corner
++uniform vec2 areaSize;
++uniform vec4 surfaceBox; // in quad pixels
++uniform vec2 backdropOrigin;
++uniform float backdropScale; // texels per pixel
++uniform vec4 backdropBounds;
++uniform float shadowScale;
++uniform vec4 shadowBounds;
++uniform vec4 tone; // slope, lift, knee, ceiling in 0..1
++uniform float saturation;
++uniform vec4 rim; // top, bottom, side, inner half
++uniform float rimPx;
++uniform vec2 glow; // strength, depth in pixels
++uniform vec3 outline; // ends, sides, width in pixels
++uniform float shadow; // alpha
++uniform float opacity;
++
++const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
++
++// How far a chroma can grow at this luma before a channel leaves 0..1.
++float room(vec3 chroma, float luma) {
++    float high = max(max(chroma.r, chroma.g), chroma.b);
++    float low  = min(min(chroma.r, chroma.g), chroma.b);
++    return min((1.0 - luma) / max(high, 1e-4), luma / max(-low, 1e-4));
++}
++
++vec3 applyTone(vec3 backdrop) {
++    float luma  = dot(backdrop, LUMA);
++    vec3 chroma = backdrop - luma;
++    chroma *= min(saturation, max(room(chroma, luma), 1.0));
++
++    float toned = tone.x * luma + tone.y;
++    float head  = max(tone.w - tone.z, 1e-3);
++    if (toned > tone.z)
++        toned = tone.z + head * tanh((toned - tone.z) / head);
++
++    // Past the knee the colour is held back in step with the light, not cut off at the ceiling.
++    chroma *= luma > 1e-3 ? min((toned - tone.y) / luma, tone.x) : tone.x;
++    return toned + chroma * min(room(chroma, toned), 1.0);
++}
++
++// Value of an edge facing `normal`, from its value at the top or bottom and at the sides. Edge
++// light drops off quickly round a corner, so between the two only the weaker one is sure.
++float facing(vec2 normal, float ends, float sides) {
++    float upright = 1.0 - abs(normal.x);
++    float lateral = 1.0 - abs(normal.y);
++    return upright * ends + lateral * sides + (1.0 - upright - lateral) * min(ends, sides);
++}
++
++// Share of this pixel between two depths inside the edge.
++float covered(float depth, float from, float to) {
++    return max(min(depth + 0.5, to) - max(depth - 0.5, from), 0.0);
++}
++
++float noise(vec2 p) {
++    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
++}
++
++void main() {
++    vec2 p = v_texcoord * areaSize;
++    ivec2 pixel = ivec2(p);
++    bool drawn = all(greaterThanEqual(p, surfaceBox.xy)) && all(lessThan(p, surfaceBox.zw));
++    vec4 surface = drawn ? texelFetch(surfaceTex, pixel + ivec2(areaOrigin), 0) : vec4(0.0);
++    float glass = readMask(surface).y;
++
++    vec4 field = texelFetch(fieldTex, pixel, 0);
++    float strength = min(length(field.yz), 1.0);
++    vec2 normal = strength > 0.0 ? field.yz / strength : vec2(0.0);
++    float depth = -field.x;
++    float inside = clamp(depth + 0.5, 0.0, 1.0);
++
++    float line = covered(depth, 0.0, 0.5 * rimPx) + rim.w * covered(depth, 0.5 * rimPx, rimPx);
++
++    vec3 color = surface.rgb;
++    float alpha = min(surface.a + glass * (1.0 - maskAlpha), 1.0);
++    if (glass > 0.0) {
++        vec2 from = areaOrigin + p - normal * field.w - backdropOrigin;
++        vec3 material = applyTone(bicubic(backdropTex, from * backdropScale, backdropBounds).rgb);
++        if (glow.y > 0.0 && strength > 0.0) {
++            float fall = pow(clamp(1.0 - depth / glow.y, 0.0, 1.0), 1.5);
++            material += glow.x * fall * facing(normal, 1.0, 0.0) * (1.0 - covered(depth, 0.0, rimPx));
++        }
++        color += glass * (material + (noise(gl_FragCoord.xy) - 0.5) / 255.0);
++    }
++
++    // The rim is light added to whatever is painted at the edge, so it keeps the colour below. It
++    // lies on the part of the pixel inside the outline; `strength` carries the client's fade, which `alpha` has too.
++    if (line > 0.0 && alpha > 0.0) {
++        float weight = facing(normal, normal.y < 0.0 ? rim.x : rim.y, rim.z);
++        weight *= line / max(inside, 0.01) * min(strength * inside / alpha, 1.0);
++        color = min(color + alpha * weight, vec3(alpha));
++    }
++
++    // Outline and shadow fill what is left of the pixel, never the glass itself.
++    float under = 0.0;
++    if (inside < 0.999) {
++        under = min(covered(-depth, 0.0, outline.z) / (1.0 - inside), 1.0) * facing(normal, outline.x, outline.y) * strength;
++        if (shadow > 0.0) {
++            float dark = bicubic(shadowTex, p * shadowScale, shadowBounds).r;
++            under = 1.0 - (1.0 - under) * (1.0 - shadow * dark);
++        }
++    }
++
++    fragColor = vec4(color, alpha + (1.0 - max(inside, alpha)) * under) * opacity;
++}
++)glsl";
++
++} // namespace Material::Shaders
+diff --git a/src/PluginConfig.cpp b/src/PluginConfig.cpp
+index c01fc4a98e38..beff90031a59 100644
+--- a/src/PluginConfig.cpp
++++ b/src/PluginConfig.cpp
+@@ -6,6 +6,7 @@
+ #include <array>
+ #include <cmath>
+ #include <span>
++#include <utility>
+ #include <hyprland/src/config/ConfigManager.hpp>
+ #include <hyprland/src/config/lua/ConfigManager.hpp>
+ #include <hyprland/src/config/values/ConfigValues.hpp>
+@@ -32,6 +33,7 @@ static void addConfigValue(HANDLE handle, const char* name, Default defaultValue
+ // Forward declarations for Lua handlers (need access to file-static preset/layer data below)
+ static int handleLuaPreset(lua_State* L);
+ static int handleLuaLayer(lua_State* L);
++static int handleLuaMaterial(lua_State* L);
+ static int handleLuaConfig(lua_State* L);
+ 
+ std::optional<ELayerMaskMode> parseLayerMaskMode(std::string_view value) {
+@@ -259,6 +261,7 @@ void registerConfig(HANDLE handle) {
+     // Lua callbacks for custom presets, layers and config.
+     HyprlandAPI::addLuaFunction(handle, "hyprglass", "preset", handleLuaPreset);
+     HyprlandAPI::addLuaFunction(handle, "hyprglass", "layer", handleLuaLayer);
++    HyprlandAPI::addLuaFunction(handle, "hyprglass", "material", handleLuaMaterial);
+     HyprlandAPI::addLuaFunction(handle, "hyprglass", "config", handleLuaConfig);
+ }
+ 
+@@ -915,8 +918,8 @@ static std::optional<SLayerShape> readLuaLayerShape(lua_State* L, int tableIdx)
+ }
+ 
+ // What hyprglass.layer takes in its table and in its popups table; anything else is reported.
+-static constexpr std::array<std::string_view, 10> LAYER_SETTINGS = {"exclude", "preset", "theme", "mask_threshold", "mask_feather", "live_resample", "mask_mode", "shape", "popups", "adaptive_foreground"};
+-static constexpr std::array<std::string_view, 7> POPUP_SETTINGS = {"enabled", "preset", "theme", "mask_mode", "mask_threshold", "mask_feather", "shape"};
++static constexpr std::array<std::string_view, 12> LAYER_SETTINGS = {"exclude", "preset", "material", "mask", "theme", "mask_threshold", "mask_feather", "live_resample", "mask_mode", "shape", "popups", "adaptive_foreground"};
++static constexpr std::array<std::string_view, 9> POPUP_SETTINGS = {"enabled", "preset", "material", "mask", "theme", "mask_mode", "mask_threshold", "mask_feather", "shape"};
+ 
+ // Reads the settings of the table at tableIdx (absolute index). scope is empty for the layer's own
+ // table, else the key of the nested table, named in the messages.
+@@ -955,6 +958,20 @@ static void readSurfaceGlassSettings(lua_State* L, int tableIdx, const std::stri
+     }
+     lua_pop(L, 1);
+ 
++    lua_getfield(L, tableIdx, "material");
++    if (lua_type(L, -1) == LUA_TSTRING && *lua_tostring(L, -1))
++        settings.material = lua_tostring(L, -1);
++    else if (!lua_isnil(L, -1))
++        typeError("material", "a name given to hg.material()");
++    lua_pop(L, 1);
++
++    lua_getfield(L, tableIdx, "mask");
++    if (const auto value = luaFiniteNumber(L, -1); value && *value >= 0.05 && *value <= 0.95)
++        settings.mask = static_cast<float>(*value);
++    else if (!lua_isnil(L, -1))
++        typeError("mask", "a number from 0.05 to 0.95");
++    lua_pop(L, 1);
++
+     lua_getfield(L, tableIdx, "theme");
+     if (lua_type(L, -1) == LUA_TSTRING) {
+         const std::string_view theme = lua_tostring(L, -1);
+@@ -1075,9 +1092,41 @@ static void clearPendingLayers() {
+     s_pendingLayers.clear();
+ }
+ 
++// ── Lua material handler ─────────────────────────────────────────────────────
++
++static std::unordered_map<std::string, Material::SMaterial> s_pendingMaterials;
++
++// material("panel", { slope = 0.64, lift = 36, ... })
++static int handleLuaMaterial(lua_State* L) {
++    s_hyprglassCalledThisReload = true;
++
++    if (lua_gettop(L) != 2 || lua_type(L, 1) != LUA_TSTRING || !lua_istable(L, 2)) {
++        reportLuaError(L, "material", "expected a name and a table of settings: hg.material(\"panel\", { slope = 0.64, lift = 36 })");
++        return 0;
++    }
++
++    const std::string name     = lua_tostring(L, 1);
++    auto&             material = s_pendingMaterials[name];
++
++    lua_pushnil(L);
++    while (lua_next(L, 2) != 0) {
++        const std::string_view key   = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : "";
++        const auto             field = std::ranges::find(Material::FIELDS, key, &Material::SField::key);
++        if (field == Material::FIELDS.end())
++            reportLuaError(L, "material", key.empty() ? std::format("ignoring non-string key in '{}'", name) : std::format("unknown setting '{}' in '{}'", key, name));
++        else if (const auto value = luaFiniteNumber(L, -1); value && *value >= 0.0 && *value <= field->max)
++            material.*(field->value) = static_cast<float>(*value);
++        else
++            reportLuaError(L, "material", std::format("'{}' in '{}' expects a number from 0 to {:g}", key, name, field->max));
++        lua_pop(L, 1);
++    }
++    return 0;
++}
++
+ void beginConfigReload() {
+     clearPendingPresets();
+     clearPendingLayers();
++    s_pendingMaterials.clear();
+     s_hyprglassCalledThisReload = false;
+ }
+ 
+@@ -1094,7 +1143,14 @@ static void mergeSurfaceGlassSettings(SSurfaceGlassSettings& target, const SSurf
+         if (value)
+             field = value;
+     };
++    // the later call decides between the two, not only within each
++    if (overrides.material)
++        target.preset.reset();
++    else if (overrides.preset)
++        target.material.reset();
+     take(target.preset, overrides.preset);
++    take(target.material, overrides.material);
++    take(target.mask, overrides.mask);
+     take(target.themeDark, overrides.themeDark);
+     take(target.maskMode, overrides.maskMode);
+     take(target.maskThreshold, overrides.maskThreshold);
+@@ -1119,6 +1175,7 @@ void commitPendingLayers() {
+         }
+     }
+     s_pendingLayers.clear();
++    g_pGlobalState->materials = std::exchange(s_pendingMaterials, {});
+ }
+ 
+ void validateConfig() {
+@@ -1170,6 +1227,18 @@ void validateConfig() {
+         });
+     }
+ 
++    for (const auto& [ns, settings] : g_pGlobalState->layerNamespaceSettings) {
++        for (const auto* material : {&settings.surface.material, &settings.popups.material}) {
++            if (!*material || g_pGlobalState->materials.contains(**material))
++                continue;
++            HyprlandAPI::addNotificationV2(PHANDLE, {
++                {"text", std::format("[hyprglass] Unknown material '{}' for layer '{}'. Name it with hyprglass.material() first.", **material, ns)},
++                {"time", (uint64_t)5000},
++                {"color", CHyprColor{1.0, 0.8, 0.2, 1.0}},
++            });
++        }
++    }
++
+     const auto debugMode = readStringConfig(config.debugMode);
+     if (!parseDebugMode(debugMode)) {
+         HyprlandAPI::addNotificationV2(PHANDLE, {
+@@ -1206,6 +1275,10 @@ bool anySelfSampleConfigured(const SPluginConfig& config, const std::unordered_m
+     return false;
+ }
+ 
++std::optional<bool> popupsEnabled(const SSurfaceGlassSettings& popups) {
++    return popups.enabled || !popups.material ? popups.enabled : std::optional(true);
++}
++
+ SSurfaceGlassSettings globalLayerSettings(const SPluginConfig& config, bool popups) {
+     // "" and negative values (the popups' -1) leave the level unset
+     const auto name = [](const StringConfigPtr& pointer) -> std::optional<std::string> {
+@@ -1244,7 +1317,7 @@ SSurfaceGlassSettings globalLayerSettings(const SPluginConfig& config, bool popu
+ bool anyPopupGlassConfigured(const SPluginConfig& config, const std::unordered_map<std::string, SLayerNamespaceSettings>& namespaceSettings) {
+     if (globalLayerSettings(config, true).enabled.value_or(false))
+         return true;
+-    return std::ranges::any_of(namespaceSettings, [](const auto& entry) { return entry.second.popups.enabled.value_or(false); });
++    return std::ranges::any_of(namespaceSettings, [](const auto& entry) { return popupsEnabled(entry.second.popups).value_or(false); });
+ }
+ 
+ // ── Preset-aware resolution ──────────────────────────────────────────────────
+diff --git a/src/PluginConfig.hpp b/src/PluginConfig.hpp
+index 3e6700b8e86d..97203ae7c21a 100644
+--- a/src/PluginConfig.hpp
++++ b/src/PluginConfig.hpp
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include "Material.hpp"
++
+ #include <hyprland/src/config/shared/Types.hpp>
+ #include <hyprland/src/plugins/PluginAPI.hpp>
+ #include <optional>
+@@ -58,6 +60,8 @@ struct SLayerShape {
+ // nullopt = not set there, the next level decides.
+ struct SSurfaceGlassSettings {
+     std::optional<std::string>    preset;
++    std::optional<std::string>    material;     // an hg.material() name; at the level that sets it, wins over preset
++    std::optional<float>          mask;         // alpha of the black key the surface paints its glass shapes in
+     std::optional<bool>           themeDark;    // theme = "dark" (true) or "light" (false); unset = default_theme
+     std::optional<ELayerMaskMode> maskMode;
+     std::optional<float>          maskThreshold;
+@@ -528,6 +532,9 @@ struct SResolveContext {
+ // call: `hyprctl eval` changes the values without a reload.
+ [[nodiscard]] SSurfaceGlassSettings globalLayerSettings(const SPluginConfig& config, bool popups);
+ 
++// Whether an hg.layer popups block turns popup glass on or off: a material alone turns it on.
++[[nodiscard]] std::optional<bool> popupsEnabled(const SSurfaceGlassSettings& popups);
++
+ // True when layers.popups.enabled or any hg.layer popups block turns popup glass on.
+ [[nodiscard]] bool anyPopupGlassConfigured(const SPluginConfig&                                            config,
+                                            const std::unordered_map<std::string, SLayerNamespaceSettings>& namespaceSettings);
+diff --git a/src/main.cpp b/src/main.cpp
+index 0e2019d0ef99..70185cf8adad 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -46,6 +46,8 @@
+ #include <cstdlib>
+ #include <dlfcn.h>
+ #include <format>
++#include <functional>
++#include <memory>
+ #include <optional>
+ #include <string_view>
+ #include <vector>
+@@ -57,8 +59,11 @@ static void clearLayerGlassOnClose(PHLLS layerSurface) {
+     // Drop cached layer glass immediately. Otherwise the previous glass output
+     // can remain in the damage history while Hyprland switches to its close
+     // snapshot path, showing stale/black pixels for a frame.
++    // A material's stays for that snapshot, which it is drawn into (see glassSnapshot()).
+     std::erase_if(g_pGlobalState->layerSurfaces, [&](const auto& pair) {
+-        return pair.first.layer == layerSurface.get() || pair.second->getLayerSurface() == layerSurface;
++        if (pair.first.layer != layerSurface.get() && pair.second->getLayerSurface() != layerSurface)
++            return false;
++        return !pair.second->canGlassSnapshot() || (!pair.first.popup && layerSurface->m_ruleApplicator->noanim().valueOrDefault());
+     });
+ 
+     if (auto monitor = layerSurface->m_monitor.lock())
+@@ -354,8 +359,10 @@ static bool popupGlassEnabled(const PHLLS& layerSurface) {
+         return false;
+ 
+     const auto& settings = g_pGlobalState->layerNamespaceSettings;
+-    if (const auto it = settings.find(layerSurface->m_namespace); it != settings.end() && it->second.popups.enabled)
+-        return *it->second.popups.enabled;
++    if (const auto it = settings.find(layerSurface->m_namespace); it != settings.end()) {
++        if (const auto enabled = popupsEnabled(it->second.popups))
++            return *enabled;
++    }
+ 
+     const auto& enabled = g_pGlobalState->config.layersPopups.enabled;
+     return enabled && **enabled;
+@@ -455,6 +462,28 @@ static void releaseContourFields(bool everything) {
+     }
+ }
+ 
++// Puts a material's glass around what `drawContent` queues: the pair of elements that send it to
++// the temp FBO and composite it back.
++template <typename Draw>
++static void bracketMaterial(Render::CRenderPass& pass, const std::shared_ptr<CGlassLayerSurface>& state, float alpha, Draw&& drawContent) {
++    pass.add(makeUnique<CGlassLayerPassElement>(CGlassLayerPassElement::SGlassLayerPassData{state, alpha, false}));
++    drawContent();
++    pass.add(makeUnique<CGlassLayerCompositeElement>(
++        CGlassLayerCompositeElement::SGlassLayerCompositeData{state, alpha, CGlassLayerSurface::EMaskSource::MATERIAL}));
++}
++
++// The state of a closing layer or popup whose material can be drawn into the snapshot that fades
++// it out, taken out of the map: the pass elements hold it for that one draw. Null: none.
++static std::shared_ptr<CGlassLayerSurface> takeSnapshotGlass(const std::function<bool(const SGlobalState::SLayerGlassKey&)>& matches) {
++    auto&      states = g_pGlobalState->layerSurfaces;
++    const auto entry  = std::ranges::find_if(states, [&](const auto& pair) { return matches(pair.first) && pair.second->material() && pair.second->canGlassSnapshot(); });
++    if (entry == states.end())
++        return nullptr;
++    const auto state = entry->second;
++    states.erase(entry);
++    return state;
++}
++
+ static void hkRenderLayer(Render::IHyprRenderer* thisptr, Render::CRenderContext& ctx, PHLLS layerSurface,
+                            PHLMONITOR monitor, const Time::steady_tp& now, bool popups, bool lockscreen, bool workspaceScene) {
+     const auto& config = g_pGlobalState->config;
+@@ -469,7 +498,15 @@ static void hkRenderLayer(Render::IHyprRenderer* thisptr, Render::CRenderContext
+     // starts transparent/black, so sampling it as a background can bake a black
+     // rectangle into the fade-out snapshot.
+     if (ctx.m_renderingSnapshot) {
+-        ((renderLayerFn)g_pGlobalState->renderLayerHook->m_original)(thisptr, ctx, layerSurface, monitor, now, popups, lockscreen, workspaceScene);
++        const auto original = [&] {
++            ((renderLayerFn)g_pGlobalState->renderLayerHook->m_original)(thisptr, ctx, layerSurface, monitor, now, popups, lockscreen, workspaceScene);
++        };
++        // A material keeps the backdrop it last showed, so it can be part of the snapshot.
++        const auto state = popups || !layerSurface ? nullptr : takeSnapshotGlass([&](const auto& key) { return key.layer == layerSurface.get() && !key.popup; });
++        if (state)
++            bracketMaterial(g_pHyprRenderer->currentPass(ctx), state, 1.0f, original);
++        else
++            original();
+         return;
+     }
+ 
+@@ -550,6 +587,11 @@ static void hkRenderLayer(Render::IHyprRenderer* thisptr, Render::CRenderContext
+             return;
+         }
+ 
++        // The surface goes in unfaded: the composite fades it together with its glass.
++        const bool material = maskSource == CGlassLayerSurface::EMaskSource::MATERIAL;
++        if (material && !g_pGlobalState->renderPassAddHook)
++            alpha = 1.0f; // the surface fades itself, and the glass follows its key
++
+         // Requested here, while the pass is built: a pre-surface element that
+         // simplify() discards still keeps the snapshot alive.
+         const bool xray = state->resolveXray();
+@@ -570,7 +612,10 @@ static void hkRenderLayer(Render::IHyprRenderer* thisptr, Render::CRenderContext
+         // Original renderLayer: surface renders into the redirected temp FBO.
+         // The suppression must wrap only this call: shouldBlur() runs inside it,
+         // and the composite element must later see the real protocol state.
++        if (material)
++            g_pGlobalState->unfadedLayer = layerSurface;
+         ((renderLayerFn)g_pGlobalState->renderLayerHook->m_original)(thisptr, ctx, layerSurface, monitor, now, popups, lockscreen, workspaceScene);
++        g_pGlobalState->unfadedLayer.reset();
+         blurSuppression.reset();
+ 
+         // Post-surface: restore currentFB, apply glass masked by temp FBO alpha, blit surface
+@@ -665,6 +710,9 @@ static void bracketLayerPopup(Render::CRenderPass* pass, UP<IPassElement>&& el)
+         data.discardMode    = static_cast<uint8_t>(data.discardMode & ~DISCARD_ALPHA);
+         data.discardOpacity = 0.0f;
+     }
++    // unfaded: the composite fades it together with its glass
++    if (maskSource == CGlassLayerSurface::EMaskSource::MATERIAL)
++        data.alpha = data.fadeAlpha = 1.0f;
+     callOriginalRenderPassAdd(pass, std::move(el));
+ 
+     callOriginalRenderPassAdd(pass, makeUnique<CGlassLayerCompositeElement>(CGlassLayerCompositeElement::SGlassLayerCompositeData{state, alpha, maskSource}));
+@@ -694,6 +742,25 @@ static void hkRenderPassAdd(Render::CRenderPass* pass, UP<IPassElement>&& el) {
+         }
+     }
+ 
++    if (g_pGlobalState->unfadedLayer) {
++        auto& data = static_cast<CSurfacePassElement*>(el.get())->m_data;
++        if (data.pLS == g_pGlobalState->unfadedLayer)
++            data.alpha = data.fadeAlpha = 1.0f;
++        callOriginalRenderPassAdd(pass, std::move(el));
++        return;
++    }
++
++    // The snapshot a closing popup fades out from: its material goes with it.
++    if (!g_pGlobalState->materials.empty() && g_pHyprRenderer->context().m_renderingSnapshot) {
++        const auto& data      = static_cast<CSurfacePassElement*>(el.get())->m_data;
++        const auto  wlSurface = data.popup && !data.pLS && data.surface ? Desktop::View::CWLSurface::fromResource(data.surface) : nullptr;
++        const auto  popup     = wlSurface && wlSurface->view() ? Desktop::View::CPopup::fromView(wlSurface->view()) : nullptr;
++        if (const auto state = popup ? takeSnapshotGlass([&](const auto& key) { return key.popup == popup.get(); }) : nullptr) {
++            bracketMaterial(*pass, state, 1.0f, [&] { callOriginalRenderPassAdd(pass, std::move(el)); });
++            return;
++        }
++    }
++
+     // Feature off (never enabled, or turned off this session): skip every
+     // further check below, including the per-window glassDecorationFor()
+     // lookup and any per-surface state map access — no item was ever
+@@ -1022,6 +1089,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+         validateConfig();
+         // a layer namespace or mask mode that no longer asks for contour keeps no field
+         releaseContourFields(false);
++        // a material's diffusion may have changed
++        for (const auto& [_, state] : g_pGlobalState->layerSurfaces) {
++            if (state->material())
++                state->markBackgroundDirty();
++        }
+         // config values are only final here: Hyprland reloads the config after PLUGIN_INIT returns
+         refreshSurfaceObserver();
+         notifyRenderPassAddHookFailure();
+@@ -1155,5 +1227,6 @@ APICALL EXPORT void PLUGIN_EXIT() {
+     g_pGlobalState->layerSurfaces.clear();
+     g_pGlobalState->subsurfaceGlass.clear();
+     g_pGlobalState->shaderManager.destroy();
++    g_pGlobalState->materialShared.destroy();
+     g_pGlobalState.reset();
+ }

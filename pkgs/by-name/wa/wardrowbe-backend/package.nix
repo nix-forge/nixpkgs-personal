@@ -7,97 +7,23 @@
   fetchPypi,
   python3,
   makeWrapper,
-  stdenv,
 }:
 let
   source = import ./source.nix;
-  # Follow the incoming nixpkgs Python set to reuse its tested, cached packages.
-  # ARQ is not yet in nixpkgs. Keep its compatible Redis client scoped to this
-  # environment; retire both local recipes when upstream provides ARQ.
-  python = python3.override {
-    packageOverrides =
-      final: prev:
-      # Upstream Wardrowbe 1.11 requires SQLAlchemy 2.1. Keep the source-backed
-      # version scoped here until the incoming Python set catches up, and retain
-      # the upstream package's build system, dependencies and test suite.
-      {
-        sqlalchemy =
-          if lib.versionOlder prev.sqlalchemy.version source.sqlalchemyVersion then
-            prev.sqlalchemy.overridePythonAttrs (
-              old:
-              let
-                series = lib.replaceStrings [ "." ] [ "" ] (lib.versions.majorMinor source.sqlalchemyVersion);
-                # SQLAlchemy 2.1's source requires Cython >=3.3. Keep this compiler
-                # scoped to SQLAlchemy's build system, not the Python package set.
-                cythonCompiler =
-                  if lib.versionOlder prev.cython.version source.cythonVersion then
-                    prev.cython.overridePythonAttrs (cythonOld: {
-                      version = source.cythonVersion;
-                      src = fetchPypi {
-                        pname = "cython";
-                        version = source.cythonVersion;
-                        hash = source.cythonHash;
-                      };
-                      # Cython 3.3.1 includes the unknown-global-annotation fix
-                      # and pure_pxd regression from upstream PR 7970. Drop only
-                      # that inherited 3.3.0 backport when selecting newer source.
-                      patches = builtins.filter (
-                        patch:
-                        !(
-                          lib.versionAtLeast source.cythonVersion "3.3.1"
-                          && builtins.isAttrs patch
-                          && builtins.elem "https://github.com/cython/cython/pull/7970.patch" (
-                            patch.urls or [ (patch.url or "") ]
-                          )
-                        )
-                      ) (cythonOld.patches or [ ]);
-                      # Python maps doCheck/checkPhase to its install check.
-                      # The full upstream suite is disabled for dependency cycles;
-                      # this focused fixture needs only the existing build tools.
-                      doCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
-                      nativeCheckInputs = [ ];
-                      checkPhase = ''
-                        runHook preCheck
-                        test -f tests/run/pure_pxd.srctree
-                        # Python 3.12+ removed stdlib distutils. Keep the entire
-                        # upstream fixture, using its declared build backend.
-                        substituteInPlace tests/run/pure_pxd.srctree \
-                          --replace-fail 'from distutils.core import setup' 'from setuptools import setup'
-                        ${python3.interpreter} runtests.py -j"$NIX_BUILD_CORES" --no-code-style pure_pxd
-                        runHook postCheck
-                      '';
-                      meta = cythonOld.meta // {
-                        changelog = "https://github.com/cython/cython/blob/${source.cythonVersion}/CHANGES.rst";
-                      };
-                    })
-                  else
-                    prev.cython;
-                isCython = input: (input.pname or null) == "cython";
-              in
-              if builtins.length (builtins.filter isCython old.build-system) != 1 then
-                throw "SQLAlchemy build system must contain one Cython compiler"
-              else
-                {
-                  build-system = map (input: if isCython input then cythonCompiler else input) old.build-system;
-                  # SQLAlchemy 2.1 removed this test directory. Keep every other
-                  # inherited exclusion and run the actual upstream pytest hook.
-                  disabledTestPaths = builtins.filter (path: path != "test/ext/mypy") old.disabledTestPaths;
-                  version = source.sqlalchemyVersion;
-                  src = fetchPypi {
-                    pname = "sqlalchemy";
-                    version = source.sqlalchemyVersion;
-                    hash = source.sqlalchemyHash;
-                  };
-                  meta = old.meta // {
-                    changelog = "https://docs.sqlalchemy.org/en/${series}/changelog/changelog_${series}.html#change-${source.sqlalchemyVersion}";
-                  };
-                }
-            )
-          else
-            prev.sqlalchemy;
-      }
-      // lib.optionalAttrs (!(prev ? arq)) {
-        redis = final.buildPythonPackage rec {
+  # ARQ is not yet in nixpkgs and requires Redis below version 6. Keep both
+  # recipes out of the Python package set: overriding its Redis client changes
+  # pip, and with it every package built from source, so none of them could come
+  # from the binary cache. Retire both when nixpkgs provides ARQ.
+  queueClient =
+    ps:
+    if ps ? arq then
+      [
+        ps.arq
+        ps.redis
+      ]
+    else
+      let
+        redis = ps.buildPythonPackage rec {
           pname = "redis";
           version = source.redisVersion;
           pyproject = true;
@@ -105,15 +31,15 @@ let
             inherit pname version;
             hash = source.redisHash;
           };
-          build-system = [ final.setuptools ];
-          dependencies = [ final.pyjwt ];
+          build-system = [ ps.setuptools ];
+          dependencies = [ ps.pyjwt ];
           pythonImportsCheck = [
             "redis"
             "redis.asyncio"
           ];
           doCheck = false; # PyPI source omits the integration test suite.
         };
-        arq = final.buildPythonPackage rec {
+        arq = ps.buildPythonPackage rec {
           pname = "arq";
           version = source.arqVersion;
           pyproject = true;
@@ -121,11 +47,11 @@ let
             inherit pname version;
             hash = source.arqHash;
           };
-          build-system = [ final.hatchling ];
-          dependencies = with final; [
-            click
+          build-system = [ ps.hatchling ];
+          dependencies = [
+            ps.click
+            ps.hiredis
             redis
-            hiredis
           ];
           pythonImportsCheck = [
             "arq"
@@ -134,9 +60,12 @@ let
           ];
           doCheck = false; # Integration suite needs a running Redis server.
         };
-      };
-  };
-  pythonEnv = python.withPackages (
+      in
+      [
+        arq
+        redis
+      ];
+  pythonEnv = python3.withPackages (
     ps:
     (with ps; [
       fastapi
@@ -154,8 +83,6 @@ let
       certifi
       pillow
       pillow-heif
-      redis
-      arq
       apscheduler
       aiosmtplib
       tenacity
@@ -163,12 +90,15 @@ let
       imagehash
       rembg
     ])
+    ++ queueClient ps
     ++ ps.uvicorn.optional-dependencies.standard
     ++ ps.sqlalchemy.optional-dependencies.asyncio
   );
 in
-assert lib.assertMsg (lib.versionAtLeast python.pkgs.certifi.version "2026.10.23")
+assert lib.assertMsg (lib.versionAtLeast python3.pkgs.certifi.version "2026.10.23")
   "Wardrowbe requires Nixpkgs Certifi 2026.10.23+";
+assert lib.assertMsg (lib.versionAtLeast python3.pkgs.sqlalchemy.version "2.1.9")
+  "Wardrowbe requires Nixpkgs SQLAlchemy 2.1.9+";
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "wardrowbe-backend";
   inherit (source) version;
