@@ -14,6 +14,9 @@ RUNNERS = {
     "aarch64-darwin": "macos-26",
 }
 LINUX_LEGACY_LABELS = {0: "2/2", 1: "1/6"}
+# GitHub cancels a job that gets no runner in about 15 minutes, and has few macOS
+# runners. All macOS packages build in about 70 minutes, so two jobs are enough.
+MAX_SHARDS = {"x86_64-linux": 6, "aarch64-linux": 6, "aarch64-darwin": 2}
 SHARED_PATHS = re.compile(
     r"^(?:(?:flake\.nix|flake\.lock|pkgs/default\.nix|\.github/ci-policy\.json)$"
     r"|flake/|lib/|scripts/|\.github/(?:scripts|tests|workflows)/)"
@@ -140,8 +143,8 @@ def unchanged_packages(system, names, base):
     }
 
 
-def partition(names, default, weights):
-    count = min(6, max(1, len(names)))
+def partition(names, default, weights, limit):
+    count = min(limit, max(1, len(names)))
     # The shared CI check partitioner uses the same deterministic greedy rule.
     partitions = [[] for _ in range(count)]
     loads = [0.0] * count
@@ -187,10 +190,10 @@ def main():
         sys.stderr.write(
             f"{system}: {len(selected - unchanged)} of {len(selected)} packages to build\n"
         )
-        shards = partition(selected - unchanged, default, weights)
+        shards = partition(selected - unchanged, default, weights, MAX_SHARDS[system])
         for index, packages in enumerate(shards):
             # Both Linux 2/2 names are required by the existing repository rules.
-            label = f"{index + 1}/6"
+            label = f"{index + 1}/{MAX_SHARDS[system]}"
             if system.endswith("-linux"):
                 label = LINUX_LEGACY_LABELS.get(index, label)
             entries.append({

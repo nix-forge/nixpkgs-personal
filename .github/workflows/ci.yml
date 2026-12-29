@@ -175,8 +175,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan-build.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    # Stable aggregate jobs below gate every shard. Six shards per system
-    # bound cold application batches that exceeded the six-hour hosted limit.
+    # Stable aggregate jobs below gate every shard. Up to six Linux shards and
+    # two macOS shards keep cold batches within the six-hour hosted limit.
     # Legacy 2/2 names remain stable for branch-protection compatibility.
     # Shard affected packages and run the native check inventory once per system.
     timeout-minutes: 360
