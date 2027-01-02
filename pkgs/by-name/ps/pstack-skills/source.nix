@@ -1,9 +1,9 @@
 {
-  version = "unstable-2026-12-20";
+  version = "unstable-2027-01-02";
   src = {
     owner = "cursor";
     repo = "plugins";
-    rev = "6e5454d3122958dd6a90e7299668a37cf2440ec3";
-    hash = "sha256-O73FB11nrMZ6r28NaeiHtgQQuaTsTK2KF097LHSzIpo=";
+    rev = "a5edb84a705ff364f9892d4489bde657e4a99cfe";
+    hash = "sha256-+a1Ib0MIY4T7+vyxa9gWRLWVbTqHl/VSA2AmzwYX0j8=";
   };
 }
